@@ -83,7 +83,11 @@ jobs:
           rm -rf build/webos/arm/release/bundle/data/flutter_assets/packages/cs3_engine/assets/runtime
           # Bundle stripped ARM QuickJS-NG runtime (646 KB)
           cp build/quickjs-webos/libflutter_js_plugin.so build/webos/arm/release/bundle/lib/
-          chmod 755 build/webos/arm/release/bundle/lib/libflutter_js_plugin.so
+          # Ensure launcher executable, shared libs, and writable appdata/ match flutter-webos packaging
+          chmod 755 build/webos/arm/release/bundle/skystream
+          chmod 755 build/webos/arm/release/bundle/lib/*.so
+          mkdir -p build/webos/arm/release/bundle/appdata
+          chmod 777 build/webos/arm/release/bundle/appdata
           # Optional sostk AArch64 ART runtime for .cs3 extensions
           if [ "${{ inputs.bundle_cs3_art }}" = "true" ]; then
             mkdir -p build/webos/arm/release/bundle/runtime/runtime-aarch64

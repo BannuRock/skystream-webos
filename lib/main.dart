@@ -24,6 +24,7 @@ import 'core/network/doh_service.dart';
 import 'package:dynamic_color/dynamic_color.dart';
 
 import 'core/utils/app_utils.dart';
+import 'core/webos/webos_platform.dart';
 import 'core/utils/linux_wakelock.dart';
 import 'features/extensions/providers/extensions_controller.dart';
 import 'core/addons/data/addon_repository.dart';
@@ -100,8 +101,8 @@ void main() async {
     debugPrint = (String? message, {int? wrapWidth}) {};
   }
 
-  // Native window init (Desktop) - Run once
-  if (Platform.isMacOS || Platform.isWindows || Platform.isLinux) {
+  // Native window init (Desktop only — webOS reports Platform.isLinux == true)
+  if (!isWebOs && (Platform.isMacOS || Platform.isWindows || Platform.isLinux)) {
     await windowManager.ensureInitialized();
 
     final windowOptions = WindowOptions(
@@ -169,7 +170,7 @@ class _AppRootState extends State<AppRoot> {
       // The developer option's QoE switch, kept across launches.
       QoeLog.writeToAppLog = _storageService.getDevQoeLog();
 
-      if (Platform.isMacOS || Platform.isWindows || Platform.isLinux) {
+      if (!isWebOs && (Platform.isMacOS || Platform.isWindows || Platform.isLinux)) {
         final alwaysOnTop = _storageService.isAlwaysOnTop();
         await windowManager.setAlwaysOnTop(alwaysOnTop);
       }
@@ -499,7 +500,7 @@ class _MyAppState extends ConsumerState<MyApp> {
   }
 
   Future<void> _toggleFullscreen() async {
-    if (!(Platform.isMacOS || Platform.isWindows || Platform.isLinux)) return;
+    if (isWebOs || !(Platform.isMacOS || Platform.isWindows || Platform.isLinux)) return;
     try {
       final isFull = await windowManager.isFullScreen();
       await windowManager.setFullScreen(!isFull);
@@ -571,6 +572,7 @@ class _MyAppState extends ConsumerState<MyApp> {
             );
 
             if (!kIsWeb &&
+                !isWebOs &&
                 (Platform.isWindows || Platform.isMacOS || Platform.isLinux)) {
               final isMac = Platform.isMacOS;
               if (!isMac) {
