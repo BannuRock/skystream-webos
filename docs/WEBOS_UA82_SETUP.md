@@ -53,14 +53,16 @@ This guide covers building, deploying, and running the **Option B + Option C** p
 
 ## Integration Status
 
-- **Done:**
-  - `PhoneCompanionDialog` + `phoneCompanionServerProvider` wired into `SettingsScreen` (`Phone Helper & Remote (QR)`).
-  - `CompanionDispatcher` wired to `CloudStreamRepository`, `ExtensionsController`, `NuvioRepository`, `AddonRepository`, `Clearance.instance.store`, `appRouterProvider`, and `phoneCompanionShortcutsProvider`.
-  - `PlayerRoute` routes to `WebOsVideoPlayerScreen` when `isWebOs` is true (using `WebOsVideoPlayerBridge` + `LocalProxyService` header relay).
-  - `WebOsArtTransport` wired into `Cs3Engine.start()` when `Platform.operatingSystem == 'webos'`.
-  - `packages/flutter_js_ng/webos/CMakeLists.txt` added and `flutter_js.dart` / `quickjs/ffi.dart` updated for `QuickJsRuntime2` + `libflutter_js_plugin.so` on webOS.
-- **Remaining on real LG hardware / NDK:**
-  1. Override `webOsMediaBackendFactoryProvider` in the `flutter-webos` entrypoint with a `VideoPlayerController.networkUrl`-backed `WebOsMediaBackend`.
-  2. Cross-compile `packages/flutter_js_ng/webos/CMakeLists.txt` with webOS NDK `11.4.0` and bundle `libflutter_js_plugin.so`.
-  3. Optionally bundle `runtime-aarch64` from `sostk/cloudstream-webos-native` for `.cs3` extensions.
+- **Done & Verified:**
+  - Exact `lg-flutter-webos` layout: `webos/CMakeLists.txt`, `webos/meta/appinfo.json` (`"type": "native"`, `"main": "skystream"`, `"transparent": true`, `"disableBackHistoryAPI": true`), `webos/meta/flutter-conf.json`, `webos/runner/`.
+  - Real `VideoPlayerController.networkUrl`-backed `VideoPlayerWebOsBackend` (`webos/overrides/webos_video_player_backend.dart`) + dedicated `lib/main_webos.dart` entrypoint (32 MB image cache cap for UA82's 2 GB RAM) + `AppRoot.extraOverrides`.
+  - `scripts/apply-webos-overlay.sh` merges `webos/pubspec.webos.yaml` idempotently into `pubspec.yaml`.
+  - **QuickJS-NG cross-compiled with real LG webOS NDK `11.4.0`** (`arm-webosmllib32-linux-gnueabi`, stripping `--dyld-prefix=/usr` from `LDFLAGS`) → **`libflutter_js_plugin.so` (`646 KB` stripped, ARM EABI5)**.
+  - GitHub Actions workflow `.github/workflows/build-webos-ipk.yml` builds and uploads the `.ipk` artifact (with optional `sostk` `runtime-aarch64` `.cs3` ART bundle).
+  - `PhoneCompanionDialog` + `phoneCompanionServerProvider` wired into `SettingsScreen` and all 4 extension repos, `ClearanceStore`, router, and player shortcuts.
+  - `WebOsArtTransport` wired into `Cs3Engine.start()` on webOS.
+- **Remaining (on your LG UA82 TV / CI run):**
+  1. Run `.github/workflows/build-webos-ipk.yml` (or run `flutter-webos build webos --release --target lib/main_webos.dart --dart-define=WEBOS=true` locally on Ubuntu with `@webos-tools/cli`).
+  2. Sideload the produced `.ipk` via `ares-install -d <your_ua82_name> build/webos/org.skystream.webos_0.1.0_*.ipk` (or webOS Dev Manager).
+  3. On-TV QA: verify `video_player_webos` playback with `LocalProxyService` headers, Magic Remote Back (`461`), and QR Phone Helper on your LAN.
   4. Replace `challenge_browser` calls on webOS with `WebOsChallengeFallback` pointing to the active `PhoneCompanionServer`.

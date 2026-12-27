@@ -11,6 +11,7 @@ import 'package:flutter/rendering.dart' show debugRepaintRainbowEnabled;
 import 'package:flutter/services.dart'; // LogicalKeyboardKey, KeyDownEvent
 import 'package:flutter/foundation.dart'; // For kReleaseMode
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:window_manager/window_manager.dart';
 import 'package:challenge_browser/challenge_browser.dart' show PageDialog;
 
@@ -131,7 +132,9 @@ void main() async {
 }
 
 class AppRoot extends StatefulWidget {
-  const AppRoot({super.key});
+  const AppRoot({super.key, this.extraOverrides = const []});
+
+  final List<Override> extraOverrides;
 
   @override
   State<AppRoot> createState() => _AppRootState();
@@ -217,7 +220,10 @@ class _AppRootState extends State<AppRoot> {
       // The app's root scope - below AppRoot only because storage has to open
       // first - so there is no parent scope for dependencies to describe.
       // ignore: riverpod_lint/scoped_providers_should_specify_dependencies
-      overrides: [storageServiceProvider.overrideWithValue(_storageService)],
+      overrides: [
+        storageServiceProvider.overrideWithValue(_storageService),
+        ...widget.extraOverrides,
+      ],
       child: const ExtensionsSyncBridge(
         child: ClearanceBridge(child: MyApp()),
       ),

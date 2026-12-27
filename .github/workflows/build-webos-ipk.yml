@@ -1,0 +1,92 @@
+name: Build LG webOS 26 IPK
+
+on:
+  workflow_dispatch:
+    inputs:
+      bundle_cs3_art:
+        description: "Bundle sostk AArch64 ART runtime for .cs3 extensions (~77 MB)"
+        type: boolean
+        default: true
+  push:
+    tags:
+      - "v*-webos*"
+
+jobs:
+  build-webos:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install system build deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y curl unzip cmake pkg-config file libgtk-3-0 libgtk-3-dev git ninja-build clang git-lfs python3
+
+      - name: Install Node 16 and @webos-tools/cli
+        uses: actions/setup-node@v4
+        with:
+          node-version: "16"
+
+      - name: Install ares CLI
+        run: npm install -g @webos-tools/cli
+
+      - name: Clone lg-flutter-webos/flutter-webos
+        run: |
+          git clone --depth=1 https://github.com/lg-flutter-webos/flutter-webos.git "$HOME/flutter-webos"
+          echo "$HOME/flutter-webos/bin" >> "$GITHUB_PATH"
+
+      - name: Install webOS NDK 11.4.0 (webOS 26 / LG UA82)
+        run: |
+          mkdir -p "$HOME/ndk"
+          curl -fsSL -o "$HOME/ndk/ndk-11.4.0.sh" \
+            https://github.com/lg-flutter-webos/ndk/releases/download/11.4.0/webos-ndk-flutter-starfish-x86_64-ca9v1-11.4.0.sh
+          chmod +x "$HOME/ndk/ndk-11.4.0.sh"
+          "$HOME/ndk/ndk-11.4.0.sh" -d "$HOME/ndk-11.4.0" -y
+          NDK_ENV="$(ls "$HOME/ndk-11.4.0"/environment-setup-* | head -n1)"
+          echo "WEBOS_FLUTTER_NDK_ENV=$NDK_ENV" >> "$GITHUB_ENV"
+
+      - name: Verify flutter-webos & precache artifacts
+        run: |
+          source "$WEBOS_FLUTTER_NDK_ENV"
+          flutter-webos doctor -v
+          flutter-webos precache -f
+
+      - name: Cross-compile QuickJS-NG (libflutter_js_plugin.so)
+        run: |
+          source "$WEBOS_FLUTTER_NDK_ENV"
+          export LDFLAGS="${LDFLAGS//--dyld-prefix=\/usr/}"
+          cmake -S packages/flutter_js_ng/webos -B build/quickjs-webos -DCMAKE_BUILD_TYPE=Release
+          cmake --build build/quickjs-webos -j"$(nproc)"
+          arm-webosmllib32-linux-gnueabi-strip --strip-unneeded build/quickjs-webos/libflutter_js_plugin.so
+          mkdir -p webos/bundle/lib
+          cp build/quickjs-webos/libflutter_js_plugin.so webos/bundle/lib/
+
+      - name: Optionally bundle sostk AArch64 ART runtime
+        if: ${{ inputs.bundle_cs3_art != false }}
+        run: |
+          mkdir -p webos/runtime/runtime-aarch64
+          curl -fsSL -o /tmp/runtime-aarch64.tar.gz \
+            https://github.com/sostk/cloudstream-webos-native/releases/download/v1.1.1/runtime-aarch64-c5772ecbf0197ada.tar.gz
+          tar -xzf /tmp/runtime-aarch64.tar.gz -C webos/runtime/runtime-aarch64
+
+      - name: Apply webOS overlay & run codegen
+        run: |
+          chmod +x scripts/apply-webos-overlay.sh
+          ./scripts/apply-webos-overlay.sh
+          source "$WEBOS_FLUTTER_NDK_ENV"
+          flutter-webos pub get
+          dart run build_runner build --delete-conflicting-outputs
+
+      - name: Build release IPK for LG UA82 (webOS 26)
+        run: |
+          source "$WEBOS_FLUTTER_NDK_ENV"
+          flutter-webos build webos --release --target lib/main_webos.dart --dart-define=WEBOS=true
+
+      - name: Upload IPK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: skystream-webos26-ipk
+          path: build/webos/*.ipk
+          if-no-files-found: warn
