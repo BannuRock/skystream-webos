@@ -68,7 +68,7 @@ final phoneCompanionServerProvider = Provider<PhoneCompanionServer>((ref) {
         case CompanionExtensionType.cloudstreamRepo:
           await ref.read(cloudStreamRepositoryProvider.notifier).addRepository(urlOrShortcode);
         case CompanionExtensionType.skystreamRepo:
-          await ref.read(extensionsControllerProvider.notifier).n(urlOrShortcode);
+          await ref.read(extensionsControllerProvider.notifier).addRepository(urlOrShortcode);
         case CompanionExtensionType.nuvioRepo:
           await ref.read(nuvioRepositoryProvider.notifier).addRepository(urlOrShortcode);
         case CompanionExtensionType.stremioAddon:

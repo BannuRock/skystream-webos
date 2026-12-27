@@ -40,26 +40,6 @@ overlay = """
       url: https://github.com/lg-flutter-webos/plugins.git
       path: packages/connectivity_plus
       ref: main
-  device_info_plus_webos:
-    git:
-      url: https://github.com/lg-flutter-webos/plugins.git
-      path: packages/device_info_plus
-      ref: main
-  package_info_plus_webos:
-    git:
-      url: https://github.com/lg-flutter-webos/plugins.git
-      path: packages/package_info_plus
-      ref: main
-  network_info_plus_webos:
-    git:
-      url: https://github.com/lg-flutter-webos/plugins.git
-      path: packages/network_info_plus
-      ref: main
-  flutter_secure_storage_webos:
-    git:
-      url: https://github.com/lg-flutter-webos/plugins.git
-      path: packages/flutter_secure_storage
-      ref: main
   url_launcher_webos:
     git:
       url: https://github.com/lg-flutter-webos/plugins.git

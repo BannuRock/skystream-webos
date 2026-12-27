@@ -6,7 +6,7 @@ on:
       bundle_cs3_art:
         description: "Bundle sostk AArch64 ART runtime for .cs3 extensions (~77 MB)"
         type: boolean
-        default: true
+        default: false
   push:
     tags:
       - "v*-webos*"
@@ -24,10 +24,10 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y curl unzip cmake pkg-config file libgtk-3-0 libgtk-3-dev git ninja-build clang git-lfs python3
 
-      - name: Install Node 16 and @webos-tools/cli
+      - name: Install Node 20 and @webos-tools/cli
         uses: actions/setup-node@v4
         with:
-          node-version: "16"
+          node-version: "20"
 
       - name: Install ares CLI
         run: npm install -g @webos-tools/cli
@@ -35,7 +35,9 @@ jobs:
       - name: Clone lg-flutter-webos/flutter-webos
         run: |
           git clone --depth=1 https://github.com/lg-flutter-webos/flutter-webos.git "$HOME/flutter-webos"
+          echo "$HOME/flutter-webos/flutter/bin" >> "$GITHUB_PATH"
           echo "$HOME/flutter-webos/bin" >> "$GITHUB_PATH"
+          echo "FLUTTER_ROOT=$HOME/flutter-webos/flutter" >> "$GITHUB_ENV"
 
       - name: Install webOS NDK 11.4.0 (webOS 26 / LG UA82)
         run: |
@@ -60,33 +62,42 @@ jobs:
           cmake -S packages/flutter_js_ng/webos -B build/quickjs-webos -DCMAKE_BUILD_TYPE=Release
           cmake --build build/quickjs-webos -j"$(nproc)"
           arm-webosmllib32-linux-gnueabi-strip --strip-unneeded build/quickjs-webos/libflutter_js_plugin.so
-          mkdir -p webos/bundle/lib
-          cp build/quickjs-webos/libflutter_js_plugin.so webos/bundle/lib/
 
-      - name: Optionally bundle sostk AArch64 ART runtime
-        if: ${{ inputs.bundle_cs3_art != false }}
-        run: |
-          mkdir -p webos/runtime/runtime-aarch64
-          curl -fsSL -o /tmp/runtime-aarch64.tar.gz \
-            https://github.com/sostk/cloudstream-webos-native/releases/download/v1.1.1/runtime-aarch64-c5772ecbf0197ada.tar.gz
-          tar -xzf /tmp/runtime-aarch64.tar.gz -C webos/runtime/runtime-aarch64
-
-      - name: Apply webOS overlay & run codegen
+      - name: Apply webOS overlay, gen-l10n & codegen
         run: |
           chmod +x scripts/apply-webos-overlay.sh
           ./scripts/apply-webos-overlay.sh
           source "$WEBOS_FLUTTER_NDK_ENV"
           flutter-webos pub get
-          dart run build_runner build --delete-conflicting-outputs
+          flutter-webos gen-l10n
+          dart run build_runner build
 
-      - name: Build release IPK for LG UA82 (webOS 26)
+      - name: Build release bundle & slim IPK for LG UA82 (webOS 26)
         run: |
           source "$WEBOS_FLUTTER_NDK_ENV"
+          export LDFLAGS="${LDFLAGS//--dyld-prefix=\/usr/}"
           flutter-webos build webos --release --target lib/main_webos.dart --dart-define=WEBOS=true
+          # Trim desktop-only binaries (~132 MB) not usable on LG webOS TVs
+          rm -rf build/webos/arm/release/bundle/data/flutter_assets/packages/flutter_torrent_server/assets/torrserver
+          rm -rf build/webos/arm/release/bundle/data/flutter_assets/packages/cs3_engine/assets/engine
+          rm -rf build/webos/arm/release/bundle/data/flutter_assets/packages/cs3_engine/assets/runtime
+          # Bundle stripped ARM QuickJS-NG runtime (646 KB)
+          cp build/quickjs-webos/libflutter_js_plugin.so build/webos/arm/release/bundle/lib/
+          chmod 755 build/webos/arm/release/bundle/lib/libflutter_js_plugin.so
+          # Optional sostk AArch64 ART runtime for .cs3 extensions
+          if [ "${{ inputs.bundle_cs3_art }}" = "true" ]; then
+            mkdir -p build/webos/arm/release/bundle/runtime/runtime-aarch64
+            curl -fsSL -o /tmp/runtime-aarch64.tar.gz \
+              https://github.com/sostk/cloudstream-webos-native/releases/download/v1.1.1/runtime-aarch64-c5772ecbf0197ada.tar.gz
+            tar -xzf /tmp/runtime-aarch64.tar.gz -C build/webos/arm/release/bundle/runtime/runtime-aarch64
+          fi
+          mkdir -p build/webos/arm/release/ipk-slim
+          ares-package --no-minify build/webos/arm/release/bundle -o build/webos/arm/release/ipk-slim
+          ls -lh build/webos/arm/release/ipk-slim/*.ipk
 
       - name: Upload IPK artifact
         uses: actions/upload-artifact@v4
         with:
           name: skystream-webos26-ipk
-          path: build/webos/*.ipk
-          if-no-files-found: warn
+          path: build/webos/arm/release/ipk-slim/*.ipk
+          if-no-files-found: error

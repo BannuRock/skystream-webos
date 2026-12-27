@@ -10,7 +10,7 @@ import 'package:skystream/core/utils/app_utils.dart';
 import 'package:skystream/core/webos/webos_video_player_screen.dart';
 import 'package:skystream/main.dart' show AppRoot;
 
-import '../webos/overrides/webos_video_player_backend.dart';
+import 'core/webos/webos_video_player_backend.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
