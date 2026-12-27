@@ -90,10 +90,13 @@ jobs:
           chmod 777 build/webos/arm/release/bundle/appdata
           # Optional sostk AArch64 ART runtime for .cs3 extensions
           if [ "${{ inputs.bundle_cs3_art }}" = "true" ]; then
-            mkdir -p build/webos/arm/release/bundle/runtime/runtime-aarch64
+            mkdir -p build/webos/arm/release/bundle/runtime
             curl -fsSL -o /tmp/runtime-aarch64.tar.gz \
               https://github.com/sostk/cloudstream-webos-native/releases/download/v1.1.1/runtime-aarch64-c5772ecbf0197ada.tar.gz
-            tar -xzf /tmp/runtime-aarch64.tar.gz -C build/webos/arm/release/bundle/runtime/runtime-aarch64
+            tar -xzf /tmp/runtime-aarch64.tar.gz -C build/webos/arm/release/bundle/runtime
+            chmod +x build/webos/arm/release/bundle/runtime/runtime-aarch64/lib/ld-musl-aarch64.so.1 \
+                     build/webos/arm/release/bundle/runtime/runtime-aarch64/usr/bin/dalvikvm \
+                     build/webos/arm/release/bundle/runtime/runtime-aarch64/bin/* 2>/dev/null || true
           fi
           mkdir -p build/webos/arm/release/ipk-slim
           ares-package --no-minify build/webos/arm/release/bundle -o build/webos/arm/release/ipk-slim

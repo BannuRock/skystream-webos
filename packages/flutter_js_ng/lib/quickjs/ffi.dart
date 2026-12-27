@@ -134,7 +134,9 @@ final DynamicLibrary _qjsLib = Platform.environment['FLUTTER_TEST'] == 'true'
                     'libquickjs_c_bridge_plugin.so'))
     : (Platform.isWindows
         ? DynamicLibrary.open('flutter_js_plugin.dll')
-        : (Platform.isLinux || Platform.operatingSystem.toLowerCase() == 'webos'
+        : (Platform.isLinux ||
+                const bool.fromEnvironment('WEBOS', defaultValue: false) ||
+                Platform.operatingSystem.toLowerCase() == 'webos'
             ? DynamicLibrary.open('libflutter_js_plugin.so')
             : (Platform.isAndroid
                 ? DynamicLibrary.open('libfastdev_quickjs_runtime.so')

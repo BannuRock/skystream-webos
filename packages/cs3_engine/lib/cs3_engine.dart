@@ -36,11 +36,17 @@ class Cs3Engine {
   /// environment variable, then the Java runtime the build bundles (see tool/build_runtime.dart),
   /// then the machine's Java.
   static Future<Cs3Engine> start({required String dataDir, String? java, WebOsArtConfig? webOsArtConfig}) async {
+    const webOsBuild = bool.fromEnvironment('WEBOS', defaultValue: false);
+    final isWebOsEnv = webOsBuild ||
+        Platform.operatingSystem.toLowerCase() == 'webos' ||
+        Platform.environment.containsKey('WEBOS_APP_ID');
+
     final _Transport transport;
-    if (Platform.operatingSystem.toLowerCase() == 'webos' || webOsArtConfig != null) {
+    if (isWebOsEnv || webOsArtConfig != null) {
+      final appDir = File(Platform.resolvedExecutable).parent.path;
       final config = webOsArtConfig ??
           WebOsArtConfig(
-            runtimeDir: 'runtime/runtime-aarch64',
+            runtimeDir: '$appDir/runtime/runtime-aarch64',
             dataDir: dataDir,
           );
       transport = _WebOsArtTransportAdapter(

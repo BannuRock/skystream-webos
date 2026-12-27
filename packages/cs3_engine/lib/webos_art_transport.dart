@@ -1,52 +1,47 @@
 /// Bridges SkyStream's `Cs3Engine` JSON-RPC protocol to `sostk/cloudstream-webos-native`'s
 /// on-device `art_standalone` (`dalvikvm`) JSON-lines service protocol.
 ///
-/// Protocol reference (`docs/runtime/service-protocol.md` in cloudstream-webos-native):
-///   Start: `<rt>/lib/ld-musl-aarch64.so.1 --library-path ... <rt>/usr/bin/dalvikvm`
-///          `-Xmx192m -cp <rt>/csweb/csweb-host.dex:<rt>/csweb/cloudstream.jar`
-///          `org.csweb.loader.Main --serve 1 --data <dir>`
-///   Events: `{"event":"ready","protocol":1}`, `provider`, `result`, `section`,
-///           `details`, `episode`, `link`, `subtitle`, `dialog`, `dialog_closed`,
-///           `error`, `done`.
+/// Mirrors `apps/csweb-tv/src/runtime/runtime_launcher.cpp` so AArch64 ART boots
+/// reliably on LG webOS TVs (including `low4g.so` preload, AOT stable symlink,
+/// `trust/cacerts`, `ICU_DATA`, and `-Xbootclasspath`).
 library;
 
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-/// Computes SHA-256 hex digest of [path] via external tool or caller-provided callback.
+/// Computes SHA-256 hex digest of [path].
 typedef Sha256Provider = Future<String> Function(String path);
 
 class WebOsArtConfig {
   const WebOsArtConfig({
     required this.runtimeDir,
     required this.dataDir,
+    this.tmpDir = '/tmp/org.skystream.webos/art',
     this.arch = 'aarch64',
     this.maxHeapMb = 192,
-    this.workers = 2,
     this.idleShutdown = const Duration(minutes: 5),
   });
 
   /// Root directory containing `lib/ld-musl-<arch>.so.1`, `usr/bin/dalvikvm`, and `csweb/`.
   final String runtimeDir;
 
-  /// Writable directory for plugin SharedPreferences and extracted data (e.g. `/tmp/org.skystream.webos/rt`).
+  /// Writable directory for plugin SharedPreferences and extracted data.
   final String dataDir;
 
-  /// Target runtime architecture (`aarch64` for LG UA82 / modern 64-bit webOS, `armv7` for legacy).
+  /// Writable temp directory for ART scratch space (`art/`, `home/`, `runtime.log`).
+  final String tmpDir;
+
+  /// Target runtime architecture (`aarch64` for LG UA82 / 64-bit webOS, `armv7` for legacy).
   final String arch;
 
   /// Heap cap tuned for 2 GB RAM TVs like LG UA82 (webOS 26).
   final int maxHeapMb;
-  final int workers;
 
-  /// Stops the ART child process after inactivity so TV RAM is reclaimed when watching Stremio/JS sources.
+  /// Stops the ART child process after inactivity so TV RAM is reclaimed.
   final Duration idleShutdown;
 
-  String get muslLoader => '$runtimeDir/lib/ld-musl-$arch.so.1';
-  String get libraryPath => '$runtimeDir/lib:$runtimeDir/usr/lib';
-  String get dalvikVm => '$runtimeDir/usr/bin/dalvikvm';
-  String get classpath => '$runtimeDir/csweb/csweb-host.dex:$runtimeDir/csweb/cloudstream.jar';
+  String get loaderName => arch == 'armv7' ? 'ld-musl-armhf.so.1' : 'ld-musl-$arch.so.1';
 }
 
 /// Request/response translator for `sostk`'s ART JSON-lines daemon.
@@ -81,28 +76,137 @@ class WebOsArtTransport {
   Future<void> get ready => _ready.future;
   Stream<String> get events => _events.stream;
 
-  /// Launches the bundled `art_standalone` runtime via its musl loader.
+  /// Prepares the AOT boot image symlink matching `AOT.json`'s `stable_path`,
+  /// falling back to imageless startup if unavailable.
+  static Future<({String baseDir, List<String> aotArgs})> _prepareAot(String runtimeDir) async {
+    final aotFile = File('$runtimeDir/AOT.json');
+    if (!await aotFile.exists()) {
+      return (baseDir: runtimeDir, aotArgs: const <String>[]);
+    }
+    try {
+      final aot = jsonDecode(await aotFile.readAsString());
+      if (aot is! Map<String, dynamic>) {
+        return (baseDir: runtimeDir, aotArgs: const <String>[]);
+      }
+      final stablePath = aot['stable_path'] as String?;
+      final bcpEntries = (aot['bootclasspath'] as List?)?.whereType<String>().toList() ?? const [];
+      if (stablePath == null || stablePath.isEmpty || bcpEntries.isEmpty) {
+        return (baseDir: runtimeDir, aotArgs: const <String>[]);
+      }
+      if (bcpEntries.any((entry) => entry.contains('..'))) {
+        return (baseDir: runtimeDir, aotArgs: const <String>[]);
+      }
+
+      final parent = File(stablePath).parent;
+      await parent.create(recursive: true);
+      final link = Link(stablePath);
+      final entityType = await FileSystemEntity.type(stablePath, followLinks: false);
+      if (entityType == FileSystemEntityType.link) {
+        await link.delete();
+      } else if (entityType != FileSystemEntityType.notFound) {
+        return (baseDir: runtimeDir, aotArgs: const <String>[]);
+      }
+      await link.create(runtimeDir);
+
+      final image = (aot['image'] as String?) ?? 'boot/boot.art';
+      final bcp = bcpEntries.map((entry) => '$stablePath/$entry').join(':');
+      return (
+        baseDir: stablePath,
+        aotArgs: <String>['-Ximage:$stablePath/$image', '-Xbootclasspath:$bcp'],
+      );
+    } catch (_) {
+      return (baseDir: runtimeDir, aotArgs: const <String>[]);
+    }
+  }
+
+  static Future<String?> _readIcuVersion(String runtimeDir) async {
+    final f = File('$runtimeDir/ICU_VERSION');
+    if (!await f.exists()) return null;
+    final lines = await f.readAsLines();
+    final first = lines.isEmpty ? '' : lines.first.trim();
+    return first.isEmpty ? null : first;
+  }
+
+  /// Launches the bundled `art_standalone` runtime via its musl loader using
+  /// `sostk/cloudstream-webos-native`'s full webOS TV launch contract.
   static Future<WebOsArtTransport> start(
     WebOsArtConfig config, {
     required Sha256Provider sha256Provider,
-    Duration readyTimeout = const Duration(seconds: 20),
+    Duration readyTimeout = const Duration(seconds: 30),
   }) async {
+    final rtDir = config.runtimeDir;
+    final loaderFile = File('$rtDir/lib/${config.loaderName}');
+    if (!await loaderFile.exists()) {
+      throw FileSystemException(
+        'CloudStream webOS ART runtime not found. Expected ${loaderFile.path}',
+        loaderFile.path,
+      );
+    }
+
     await Directory(config.dataDir).create(recursive: true);
-    final process = await Process.start(config.muslLoader, [
-      '--library-path',
-      config.libraryPath,
-      config.dalvikVm,
+    await Directory('${config.tmpDir}/art').create(recursive: true);
+    await Directory('${config.tmpDir}/home').create(recursive: true);
+
+    final aot = await _prepareAot(rtDir);
+    final rt = aot.baseDir;
+    final icu = await _readIcuVersion(rtDir);
+    final libs = '$rt/usr/lib:$rt/usr/lib/art:$rt/usr/lib/java/dex/art/natives:$rt/lib';
+
+    final args = <String>['--library-path', libs];
+    final low4g = File('$rtDir/lib/low4g.so');
+    if (await low4g.exists()) {
+      args
+        ..add('--preload')
+        ..add('$rt/lib/low4g.so');
+    }
+
+    args.addAll([
+      '$rt/usr/bin/dalvikvm',
       '-Xmx${config.maxHeapMb}m',
+      '-Xnoimage-dex2oat',
+      '-Xcompiler-option',
+      '--compiler-filter=verify',
+      if (config.arch == 'armv7') '-Xint',
+      ...aot.aotArgs,
+      '-Djavax.net.ssl.trustStore=$rt/trust/cacerts',
+      '-Djava.library.path=$rt/usr/lib/java/dex/art/natives',
       '-cp',
-      config.classpath,
+      '$rt/csweb/csweb-host.dex:$rt/csweb/cloudstream.jar',
       'org.csweb.loader.Main',
-      '--serve',
-      '1',
       '--data',
       config.dataDir,
-      '--workers',
-      '${config.workers}',
+      '--serve',
+      '1',
     ]);
+
+    final env = <String, String>{
+      ...Platform.environment,
+      'PATH': '$rt/bin:${Platform.environment['PATH'] ?? ''}',
+      'ANDROID_DATA': '${config.tmpDir}/art',
+      'HOME': '${config.tmpDir}/home',
+    };
+    if (icu != null && await Directory('$rtDir/usr/share/icu/$icu').exists()) {
+      env['ICU_DATA'] = '$rt/usr/share/icu/$icu';
+    }
+    if (config.arch == 'armv7') {
+      for (final opt in aot.aotArgs) {
+        if (opt.startsWith('-Xbootclasspath:')) {
+          env['BOOTCLASSPATH'] = opt.substring('-Xbootclasspath:'.length);
+          break;
+        }
+      }
+    }
+
+    final process = await Process.start(
+      '$rt/lib/${config.loaderName}',
+      args,
+      environment: env,
+    );
+
+    final stderrLog = File('${config.tmpDir}/runtime.log').openWrite(mode: FileMode.append);
+    process.stderr
+        .transform(const Utf8Decoder(allowMalformed: true))
+        .listen(stderrLog.write, onDone: () => unawaited(stderrLog.close()));
 
     final transport = WebOsArtTransport._(
       stdout: process.stdout,
@@ -175,7 +279,7 @@ class WebOsArtTransport {
         final sha = (params['sha256'] as String?) ?? await _sha256(path);
         final events = await _callArt('load', {'plugin': path, 'sha256': sha});
         return {
-          'providers': _collect(events, 'provider'),
+          'providers': _collect(events, 'provider').map(_normalizeProvider).toList(growable: false),
           'loaded': _lastOf(events, 'loaded'),
           'settings': _collect(events, 'settings'),
         };
@@ -186,7 +290,7 @@ class WebOsArtTransport {
 
       case 'providers':
         final events = await _callArt('providers', const {});
-        return _collect(events, 'provider');
+        return _collect(events, 'provider').map(_normalizeProvider).toList(growable: false);
 
       case 'mainPage':
         final events = await _callArt('mainpage', {
@@ -234,7 +338,6 @@ class WebOsArtTransport {
       case 'setRepositories':
       case 'setLanguage':
       case 'setClearances':
-        // Handled natively in Dart/companion layer on webOS.
         return {'ok': true, 'noop': true};
 
       case 'openSettings':
@@ -331,6 +434,19 @@ class WebOsArtTransport {
     }
     _pending.clear();
     if (!_ready.isCompleted) _ready.completeError(err);
+  }
+
+  static Map<String, dynamic> _normalizeProvider(Map<String, dynamic> raw) {
+    final sections = (raw['sections'] as List?) ?? (raw['mainPage'] as List?) ?? const [];
+    final types = (raw['types'] as List?) ?? (raw['supportedTypes'] as List?) ?? const [];
+    return {
+      ...raw,
+      'name': (raw['name'] ?? raw['provider'] ?? 'Unknown').toString(),
+      'mainUrl': (raw['mainUrl'] ?? '').toString(),
+      'types': types.map((t) => t.toString()).toList(growable: false),
+      'sections': sections.map((s) => s.toString()).toList(growable: false),
+      'hasMainPage': raw['hasMainPage'] is bool ? raw['hasMainPage'] as bool : sections.isNotEmpty,
+    };
   }
 
   static List<Map<String, dynamic>> _collect(List<Map<String, dynamic>> events, String type) =>
