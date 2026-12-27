@@ -1012,13 +1012,28 @@ class ExtensionsController extends _$ExtensionsController {
           // Download failed, remove from installing set
           final currentInstalling = Set<String>.from(state.installingPlugins)
             ..remove(plugin.packageName);
-          state = ExtensionsSuccess(
-            installedPlugins: state.installedPlugins,
-            repositories: state.repositories,
-            availablePlugins: state.availablePlugins,
-            availableUpdates: state.availableUpdates,
-            installingPlugins: currentInstalling,
-          );
+          if (quiet) {
+            state = ExtensionsSuccess(
+              installedPlugins: state.installedPlugins,
+              repositories: state.repositories,
+              availablePlugins: state.availablePlugins,
+              availableUpdates: state.availableUpdates,
+              installingPlugins: currentInstalling,
+            );
+          } else {
+            final reason = repositoryService.lastDownloadError;
+            state = ExtensionsError(
+              reason != null && reason.isNotEmpty
+                  ? 'Failed to download ${plugin.name}: $reason'
+                  : 'Failed to download ${plugin.name}',
+              installedPlugins: state.installedPlugins,
+              repositories: state.repositories,
+              availablePlugins: state.availablePlugins,
+              availableUpdates: state.availableUpdates,
+              installingPlugins: currentInstalling,
+            );
+            return;
+          }
         }
       }
       await loadInstalledPlugins();

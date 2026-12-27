@@ -13,6 +13,7 @@ typedef _Found = ({String url, String? shortLink});
 class RepositoryService {
   final Dio _dio;
   final bool enableGithubProxy;
+  String? lastDownloadError;
 
   RepositoryService(this._dio, {this.enableGithubProxy = false});
 
@@ -328,6 +329,7 @@ class RepositoryService {
 
   /// Download a plugin file to a temporary location
   Future<File?> downloadPlugin(String url) async {
+    lastDownloadError = null;
     try {
       final normalizedUrl = _normalizeUrl(url);
       final tempDir = await appTempDirectory();
@@ -340,7 +342,9 @@ class RepositoryService {
       if (await tempFile.exists()) {
         return tempFile;
       }
+      lastDownloadError = 'Downloaded file was not saved';
     } catch (e) {
+      lastDownloadError = e.toString();
       if (kDebugMode) {
         debugPrint('Failed to download plugin $url: $e');
       }

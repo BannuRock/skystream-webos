@@ -67,6 +67,7 @@ class WebOsArtTransport {
 
   final _events = StreamController<String>.broadcast();
   final _pending = <String, _ArtRequestBucket>{};
+  final _providerSections = <String, List<String>>{};
   final _ready = Completer<void>();
   bool _closing = false;
   bool _closed = false;
@@ -278,14 +279,12 @@ class WebOsArtTransport {
         final path = params['path'] as String;
         final sha = (params['sha256'] as String?) ?? await _sha256(path);
         final events = await _callArt('load', {'plugin': path, 'sha256': sha});
-        return {
-          'providers': _collect(events, 'provider').map(_normalizeProvider).toList(growable: false),
-          'loaded': _lastOf(events, 'loaded'),
-          'settings': _collect(events, 'settings'),
-        };
+        return _loadResult(events, pluginPath: path);
 
       case 'unloadPlugin':
-        await _callArt('unload', {'plugin': params['path']});
+        final path = params['path'] as String?;
+        await _callArt('unload', {'plugin': path});
+        if (path != null) _forgetPluginSections(path);
         return {'ok': true};
 
       case 'providers':
@@ -293,45 +292,75 @@ class WebOsArtTransport {
         return _collect(events, 'provider').map(_normalizeProvider).toList(growable: false);
 
       case 'mainPage':
-        final events = await _callArt('mainpage', {
-          'provider': params['provider'],
-          if (params['page'] != null) 'page': params['page'],
-          if (params['section'] != null) 'section': params['section'],
-          if (params['plugin'] != null) 'plugin': params['plugin'],
-        });
+        final provider = params['provider']?.toString();
+        final plugin = params['plugin']?.toString();
+        final rawSection = params['section'];
+        final sectionIndex = await _resolveSectionIndex(
+          provider: provider,
+          plugin: plugin,
+          rawSection: rawSection,
+        );
+        final events = await _callArt(
+          'mainpage',
+          {
+            'provider': provider,
+            if (params['page'] != null) 'page': params['page'],
+            'section': ?sectionIndex,
+            'plugin': ?plugin,
+          },
+          allowEmpty: true,
+        );
         return {
-          'section': _lastOf(events, 'section'),
-          'items': _collect(events, 'result'),
+          'sections': _groupSections(
+            events,
+            fallbackName: (rawSection is String && rawSection.trim().isNotEmpty)
+                ? rawSection.trim()
+                : (provider ?? ''),
+          ),
         };
 
       case 'search':
-        final events = await _callArt('search', {
-          if (params['provider'] != null) 'provider': params['provider'],
-          if (params['plugin'] != null) 'plugin': params['plugin'],
-          'query': params['query'] ?? '',
-        });
+        final events = await _callArt(
+          'search',
+          {
+            if (params['provider'] != null) 'provider': params['provider'],
+            if (params['plugin'] != null) 'plugin': params['plugin'],
+            'query': params['query'] ?? '',
+          },
+          allowEmpty: true,
+        );
         return {'items': _collect(events, 'result')};
 
       case 'load':
-        final events = await _callArt('details', {
-          if (params['provider'] != null) 'provider': params['provider'],
-          if (params['plugin'] != null) 'plugin': params['plugin'],
-          'url': params['url'],
-        });
-        return {
-          'details': _lastOf(events, 'details'),
-          'episodes': _collect(events, 'episode'),
-        };
+        final events = await _callArt(
+          'details',
+          {
+            if (params['provider'] != null) 'provider': params['provider'],
+            if (params['plugin'] != null) 'plugin': params['plugin'],
+            'url': params['url'],
+            'limit': 200,
+          },
+          allowEmpty: true,
+        );
+        final rawDetails = _lastOf(events, 'details');
+        if (rawDetails == null) {
+          throw _ArtError('NotFound', 'Provider returned no details for ${params['url']}');
+        }
+        return _normalizeDetails(rawDetails, _collect(events, 'episode'));
 
       case 'loadLinks':
-        final events = await _callArt('links', {
-          if (params['provider'] != null) 'provider': params['provider'],
-          if (params['plugin'] != null) 'plugin': params['plugin'],
-          'url': params['data'],
-          'withHeaders': true,
-        });
+        final events = await _callArt(
+          'links',
+          {
+            if (params['provider'] != null) 'provider': params['provider'],
+            if (params['plugin'] != null) 'plugin': params['plugin'],
+            'url': params['data'],
+            'withHeaders': true,
+          },
+          allowEmpty: true,
+        );
         return {
-          'links': _collect(events, 'link'),
+          'links': _collect(events, 'link').map(_normalizeLink).toList(growable: false),
           'subtitles': _collect(events, 'subtitle'),
         };
 
@@ -362,9 +391,10 @@ class WebOsArtTransport {
       case 'reloadPlugin':
         final path = params['path'] as String;
         await _callArt('unload', {'plugin': path});
+        _forgetPluginSections(path);
         final sha = (params['sha256'] as String?) ?? await _sha256(path);
         final events = await _callArt('load', {'plugin': path, 'sha256': sha});
-        return {'providers': _collect(events, 'provider')};
+        return _loadResult(events, pluginPath: path);
 
       default:
         throw _ArtError('UnsupportedMethod', 'Method "$method" is not supported on webOS ART runtime');
@@ -373,9 +403,13 @@ class WebOsArtTransport {
 
   String _nextId() => 'r${++_seq}';
 
-  Future<List<Map<String, dynamic>>> _callArt(String op, Map<String, Object?> fields) {
+  Future<List<Map<String, dynamic>>> _callArt(
+    String op,
+    Map<String, Object?> fields, {
+    bool allowEmpty = false,
+  }) {
     final id = _nextId();
-    final bucket = _ArtRequestBucket();
+    final bucket = _ArtRequestBucket(allowEmpty: allowEmpty);
     _pending[id] = bucket;
     _writeLine(jsonEncode({'id': id, 'op': op, ...fields}));
     return bucket.completer.future;
@@ -405,7 +439,7 @@ class WebOsArtTransport {
       }
       if (event == 'done') {
         _pending.remove(reqId);
-        if (decoded['ok'] == true) {
+        if (decoded['ok'] == true || (bucket.allowEmpty && bucket.lastError == null)) {
           bucket.completer.complete(bucket.events);
         } else {
           bucket.completer.completeError(
@@ -436,16 +470,163 @@ class WebOsArtTransport {
     if (!_ready.isCompleted) _ready.completeError(err);
   }
 
-  static Map<String, dynamic> _normalizeProvider(Map<String, dynamic> raw) {
-    final sections = (raw['sections'] as List?) ?? (raw['mainPage'] as List?) ?? const [];
+  Map<String, dynamic> _loadResult(List<Map<String, dynamic>> events, {String? pluginPath}) {
+    final providers = _collect(events, 'provider')
+        .map((raw) => _normalizeProvider(raw, fallbackPluginPath: pluginPath))
+        .toList(growable: false);
+    final loaded = _lastOf(events, 'loaded');
+    final settings = _collect(events, 'settings');
+    final hasSettings = loaded?['settings'] is bool ? loaded!['settings'] as bool : settings.isNotEmpty;
+    return {
+      'providers': providers,
+      'loaded': loaded,
+      'settings': settings,
+      'hasSettings': hasSettings,
+    };
+  }
+
+  static String _sectionKey(String? plugin, String provider) =>
+      plugin == null || plugin.isEmpty ? provider : '$plugin\x00$provider';
+
+  void _cacheProviderSections(String? plugin, String provider, List<String> sections) {
+    _providerSections[provider] = sections;
+    if (plugin != null && plugin.isNotEmpty) {
+      _providerSections[_sectionKey(plugin, provider)] = sections;
+    }
+  }
+
+  void _forgetPluginSections(String pluginPath) {
+    final prefix = '$pluginPath\x00';
+    _providerSections.removeWhere((key, _) => key.startsWith(prefix));
+  }
+
+  int? _lookupSectionIndex(String? plugin, String? provider, String sectionName) {
+    if (provider == null || provider.isEmpty) return null;
+    final cached = (plugin != null && plugin.isNotEmpty ? _providerSections[_sectionKey(plugin, provider)] : null) ??
+        _providerSections[provider];
+    if (cached == null || cached.isEmpty) return null;
+    final exact = cached.indexOf(sectionName);
+    if (exact >= 0) return exact;
+    final needle = sectionName.trim().toLowerCase();
+    for (var i = 0; i < cached.length; i++) {
+      if (cached[i].trim().toLowerCase() == needle) return i;
+    }
+    return null;
+  }
+
+  /// Converts SkyStream's `section` parameter (section name string, numeric string,
+  /// or int) into the 0-based integer index expected by `sostk` `Service.java`.
+  Future<int?> _resolveSectionIndex({
+    required String? provider,
+    required String? plugin,
+    required Object? rawSection,
+  }) async {
+    if (rawSection == null) return null;
+    if (rawSection is num) {
+      final value = rawSection.toInt();
+      return value >= 0 ? value : 0;
+    }
+    final text = rawSection.toString().trim();
+    if (text.isEmpty) return null;
+    final parsed = int.tryParse(text);
+    if (parsed != null && parsed >= 0) return parsed;
+
+    var idx = _lookupSectionIndex(plugin, provider, text);
+    if (idx != null) return idx;
+
+    // Refresh provider metadata once on cache miss (e.g. after runtime restart).
+    try {
+      final events = await _callArt('providers', const {});
+      for (final p in _collect(events, 'provider')) {
+        _normalizeProvider(p);
+      }
+      idx = _lookupSectionIndex(plugin, provider, text);
+      if (idx != null) return idx;
+    } catch (_) {
+      // Fall through to safe default below.
+    }
+
+    return 0;
+  }
+
+  Map<String, dynamic> _normalizeProvider(Map<String, dynamic> raw, {String? fallbackPluginPath}) {
+    final rawSections = (raw['sections'] as List?) ?? (raw['mainPage'] as List?) ?? const [];
+    final sections = rawSections.map((s) => s.toString()).toList(growable: false);
     final types = (raw['types'] as List?) ?? (raw['supportedTypes'] as List?) ?? const [];
+    final name = (raw['name'] ?? raw['provider'] ?? 'Unknown').toString();
+    final pluginPath = (raw['plugin'] as String?) ?? fallbackPluginPath;
+    _cacheProviderSections(pluginPath, name, sections);
     return {
       ...raw,
-      'name': (raw['name'] ?? raw['provider'] ?? 'Unknown').toString(),
+      'name': name,
       'mainUrl': (raw['mainUrl'] ?? '').toString(),
       'types': types.map((t) => t.toString()).toList(growable: false),
-      'sections': sections.map((s) => s.toString()).toList(growable: false),
+      'sections': sections,
       'hasMainPage': raw['hasMainPage'] is bool ? raw['hasMainPage'] as bool : sections.isNotEmpty,
+    };
+  }
+
+  static List<Map<String, dynamic>> _groupSections(
+    List<Map<String, dynamic>> events, {
+    required String fallbackName,
+  }) {
+    final sections = <Map<String, dynamic>>[];
+    Map<String, dynamic>? current;
+
+    for (final ev in events) {
+      final kind = ev['event'];
+      if (kind == 'section') {
+        current = <String, dynamic>{
+          ...ev,
+          'name': (ev['name'] ?? fallbackName).toString(),
+          'items': <Map<String, dynamic>>[],
+        };
+        sections.add(current);
+      } else if (kind == 'result') {
+        if (current == null) {
+          current = <String, dynamic>{
+            'name': fallbackName,
+            'items': <Map<String, dynamic>>[],
+          };
+          sections.add(current);
+        }
+        (current['items'] as List<Map<String, dynamic>>).add(ev);
+      }
+    }
+    return sections;
+  }
+
+  static Map<String, dynamic> _normalizeDetails(
+    Map<String, dynamic> raw,
+    List<Map<String, dynamic>> episodes,
+  ) {
+    final trailers = <Map<String, dynamic>>[];
+    final rawTrailers = raw['trailers'];
+    if (rawTrailers is List) {
+      for (final entry in rawTrailers) {
+        if (entry is String && entry.trim().isNotEmpty) {
+          trailers.add({'url': entry.trim(), 'raw': false});
+        } else if (entry is Map) {
+          trailers.add(Map<String, dynamic>.from(entry));
+        }
+      }
+    }
+
+    return {
+      ...raw,
+      'episodes': episodes,
+      if (raw['seasonNames'] == null && raw['seasons'] != null) 'seasonNames': raw['seasons'],
+      if (rawTrailers != null) 'trailers': trailers,
+    };
+  }
+
+  static Map<String, dynamic> _normalizeLink(Map<String, dynamic> raw) {
+    final type = raw['type'] ??
+        raw['linkType'] ??
+        (raw['isM3u8'] == true ? 'M3U8' : (raw['isDash'] == true ? 'DASH' : null));
+    return {
+      ...raw,
+      if (type != null) 'type': type.toString(),
     };
   }
 
@@ -469,6 +650,8 @@ class WebOsArtTransport {
 }
 
 class _ArtRequestBucket {
+  _ArtRequestBucket({this.allowEmpty = false});
+  final bool allowEmpty;
   final events = <Map<String, dynamic>>[];
   final completer = Completer<List<Map<String, dynamic>>>();
   String? lastError;

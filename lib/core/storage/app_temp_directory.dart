@@ -42,4 +42,9 @@ bool? debugTempIsShared;
 
 bool get _tempIsShared =>
     debugTempIsShared ??
-    (Platform.isLinux || Platform.isMacOS || Platform.isWindows);
+    (!_isWebOs && (Platform.isLinux || Platform.isMacOS || Platform.isWindows));
+
+bool get _isWebOs =>
+    const bool.fromEnvironment('WEBOS', defaultValue: false) ||
+    Platform.operatingSystem.toLowerCase() == 'webos' ||
+    Platform.environment.containsKey('WEBOS_APP_ID');
