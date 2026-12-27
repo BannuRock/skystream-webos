@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:skystream/core/webos/webos_challenge_fallback.dart';
 import 'package:skystream/core/webos/webos_platform.dart';
@@ -12,8 +13,9 @@ void main() {
     expect(webOsUa82Profile.obeysOrientationRequests, isFalse);
   });
 
-  test('maps LG Magic Remote hardware key codes correctly', () {
+  test('maps LG Magic Remote hardware key codes and Flutter LogicalKeyboardKeys', () {
     expect(WebOsRemoteKeys.toRemoteKey(WebOsRemoteKeys.back), CompanionRemoteKey.back);
+    expect(WebOsRemoteKeys.toRemoteKey(WebOsRemoteKeys.stop), CompanionRemoteKey.back);
     expect(WebOsRemoteKeys.toRemoteKey(WebOsRemoteKeys.ok), CompanionRemoteKey.ok);
     expect(WebOsRemoteKeys.toRemoteKey(WebOsRemoteKeys.play), CompanionRemoteKey.playPause);
     expect(WebOsRemoteKeys.toRemoteKey(WebOsRemoteKeys.pause), CompanionRemoteKey.playPause);
@@ -22,6 +24,19 @@ void main() {
     expect(WebOsRemoteKeys.toRemoteKey(WebOsRemoteKeys.red), CompanionRemoteKey.subtitles);
     expect(WebOsRemoteKeys.toRemoteKey(WebOsRemoteKeys.green), CompanionRemoteKey.audioTrack);
     expect(WebOsRemoteKeys.toRemoteKey(9999), isNull);
+
+    expect(WebOsRemoteKeys.isBackKey(LogicalKeyboardKey.goBack), isTrue);
+    expect(WebOsRemoteKeys.isBackKey(LogicalKeyboardKey.escape), isTrue);
+    expect(WebOsRemoteKeys.isBackKey(LogicalKeyboardKey.browserBack), isTrue);
+    expect(WebOsRemoteKeys.isBackKey(LogicalKeyboardKey.mediaStop), isTrue);
+    expect(WebOsRemoteKeys.fromLogicalKey(LogicalKeyboardKey.mediaPlayPause), CompanionRemoteKey.playPause);
+    expect(WebOsRemoteKeys.fromLogicalKey(LogicalKeyboardKey.mediaPlay), CompanionRemoteKey.playPause);
+    expect(WebOsRemoteKeys.fromLogicalKey(LogicalKeyboardKey.mediaPause), CompanionRemoteKey.playPause);
+    expect(WebOsRemoteKeys.fromLogicalKey(LogicalKeyboardKey.mediaRewind), CompanionRemoteKey.seekBack);
+    expect(WebOsRemoteKeys.fromLogicalKey(LogicalKeyboardKey.mediaFastForward), CompanionRemoteKey.seekForward);
+    expect(WebOsRemoteKeys.fromLogicalKey(LogicalKeyboardKey.select), CompanionRemoteKey.ok);
+    expect(WebOsRemoteKeys.fromLogicalKey(LogicalKeyboardKey.enter), CompanionRemoteKey.ok);
+    expect(WebOsRemoteKeys.fromLogicalKey(const LogicalKeyboardKey(WebOsRemoteKeys.back)), CompanionRemoteKey.back);
   });
 
   test('WebOsVideoPlayerBridge proxies streams with headers and enforces 5-pipeline cap', () async {

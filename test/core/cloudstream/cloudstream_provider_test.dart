@@ -301,6 +301,46 @@ void main() {
     test('a malformed IMDb id is not promoted', () {
       expect(map({...anime(), 'syncIds': {'imdb': '22248376'}}).imdbId, isNull);
     });
+
+    test('string-typed numeric fields do not throw num? cast errors', () {
+      final item = map({
+        ...anime(),
+        'year': '2026',
+        'score': '8.4',
+        'duration': '142',
+        'nextAiring': {'episode': '29', 'unixTime': '1900000000', 'season': '2'},
+        'seasonNames': [
+          {'season': '1', 'name': 'First Arc', 'displaySeason': '1'},
+        ],
+        'episodes': [
+          {
+            'name': 'Ep 1',
+            'season': '1',
+            'episode': '2',
+            'data': '/ep/1',
+            'score': '8.2',
+            'date': '1736002800000',
+            'runTime': '24',
+          },
+          {
+            'name': 'Missing data',
+            'season': '1',
+            'episode': '3',
+            'data': null,
+          },
+        ],
+      });
+      expect(item.year, 2026);
+      expect(item.score, 8.4);
+      expect(item.duration, 142);
+      expect((item.nextAiring!.episode, item.nextAiring!.unixTime, item.nextAiring!.season), (29, 1900000000, 2));
+      expect((item.seasonNames!.single.season, item.seasonNames!.single.displaySeason), (1, 1));
+      expect(item.episodes!.length, 1);
+      expect((item.episodes!.single.season, item.episodes!.single.episode), (1, 2));
+      expect(item.episodes!.single.rating, 8.2);
+      expect(item.episodes!.single.runtime, 24);
+      expect(CloudStreamProvider.label({'name': 'Server', 'quality': '1080'}), 'Server · 1080p');
+    });
   });
 }
 

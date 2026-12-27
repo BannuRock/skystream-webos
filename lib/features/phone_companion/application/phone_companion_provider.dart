@@ -6,7 +6,6 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:path_provider/path_provider.dart';
 
 import '../../../core/addons/data/addon_repository.dart';
 import '../../../core/cloudstream/cloudstream_repository.dart';
@@ -50,16 +49,6 @@ final phoneCompanionServerProvider = Provider<PhoneCompanionServer>((ref) {
     uploadDirectory: uploadDir,
     deviceName: isWebOs ? 'LG UA82 webOS TV' : 'SkyStream',
   );
-
-  // Align upload directory with platform app support storage when off webOS.
-  if (!isWebOs) {
-    unawaited(
-      getApplicationSupportDirectory().then((dir) {
-        final target = Directory('${dir.path}/companion_uploads');
-        unawaited(target.create(recursive: true));
-      }).catchError((Object _) {}),
-    );
-  }
 
   final shortcuts = ref.read(phoneCompanionShortcutsProvider);
   final dispatcher = CompanionDispatcher(

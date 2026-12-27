@@ -1,6 +1,6 @@
 {
   "id": "org.skystream.webos",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "vendor": "SkyStream Community",
   "type": "native",
   "main": "skystream",

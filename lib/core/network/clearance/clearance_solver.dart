@@ -263,8 +263,11 @@ class ClearanceSolver {
        _keptOrigins = keptOrigins;
 
   /// Hidden pages at once (decision 19): 3 on phones and TVs, 4 on desktops.
-  static int get defaultParallel =>
-      !kIsWeb && (Platform.isMacOS || Platform.isWindows || Platform.isLinux)
+  static int get defaultParallel => !kIsWeb &&
+          Platform.operatingSystem.toLowerCase() != 'webos' &&
+          !const bool.fromEnvironment('WEBOS', defaultValue: false) &&
+          !Platform.environment.containsKey('WEBOS_APP_ID') &&
+          (Platform.isMacOS || Platform.isWindows || Platform.isLinux)
       ? 4
       : 3;
 

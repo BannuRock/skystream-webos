@@ -253,4 +253,93 @@ void main() {
     await transport.close();
     await stdoutCtrl.close();
   });
+
+  test('normalizes string-typed numeric fields in details, episodes, and links', () async {
+    final stdoutCtrl = StreamController<List<int>>();
+    final transport = WebOsArtTransport.fromStreams(
+      stdout: stdoutCtrl.stream,
+      writeLine: (line) {
+        final msg = jsonDecode(line) as Map<String, dynamic>;
+        final id = msg['id'];
+        switch (msg['op']) {
+          case 'details':
+            stdoutCtrl.add(utf8.encode('${jsonEncode({
+              'event': 'details',
+              'id': id,
+              'name': 'Spider-Man: Brand New Day',
+              'year': '2026',
+              'score': '8.4',
+              'duration': '142',
+            })}\n'));
+            stdoutCtrl.add(utf8.encode('${jsonEncode({
+              'event': 'episode',
+              'id': id,
+              'name': 'Ep 1',
+              'data': 'ep-data',
+              'episode': '1',
+              'season': '2',
+              'date': '1700000000000',
+              'score': '9.1',
+              'runTime': '45',
+            })}\n'));
+            stdoutCtrl.add(utf8.encode('${jsonEncode({'event': 'done', 'id': id, 'ok': true})}\n'));
+          case 'links':
+            stdoutCtrl.add(utf8.encode('${jsonEncode({
+              'event': 'link',
+              'id': id,
+              'url': 'https://cdn.example/video.m3u8',
+              'quality': '1080',
+              'isM3u8': true,
+            })}\n'));
+            stdoutCtrl.add(utf8.encode('${jsonEncode({'event': 'done', 'id': id, 'ok': true})}\n'));
+        }
+      },
+    );
+
+    stdoutCtrl.add(utf8.encode('{"event":"ready","protocol":1}\n'));
+    await transport.ready;
+
+    final details = jsonDecode(
+      await transport.send(1, jsonEncode({'id': 1, 'method': 'load', 'params': {'url': 'u'}})),
+    ) as Map<String, dynamic>;
+    final d = details['result'] as Map<String, dynamic>;
+    expect(d['year'], 2026);
+    expect(d['score'], 8.4);
+    expect(d['duration'], 142);
+    final ep = (d['episodes'] as List).single as Map<String, dynamic>;
+    expect(ep['episode'], 1);
+    expect(ep['season'], 2);
+    expect(ep['date'], 1700000000000);
+    expect(ep['score'], 9.1);
+    expect(ep['runTime'], 45);
+
+    final links = jsonDecode(
+      await transport.send(2, jsonEncode({'id': 2, 'method': 'loadLinks', 'params': {'data': 'ep-data'}})),
+    ) as Map<String, dynamic>;
+    final link = (links['result']['links'] as List).single as Map<String, dynamic>;
+    expect(link['quality'], 1080);
+    expect(link['type'], 'M3U8');
+
+    await transport.close();
+    await stdoutCtrl.close();
+  });
+
+  test('shuts down idle ART transport after idleShutdown elapses', () async {
+    final stdoutCtrl = StreamController<List<int>>();
+    var closed = false;
+    final transport = WebOsArtTransport.fromStreams(
+      stdout: stdoutCtrl.stream,
+      writeLine: (_) {},
+      closeProcess: () async => closed = true,
+      idleShutdown: const Duration(milliseconds: 50),
+    );
+
+    stdoutCtrl.add(utf8.encode('{"event":"ready","protocol":1}\n'));
+    await transport.ready;
+    await Future<void>.delayed(const Duration(milliseconds: 120));
+
+    expect(closed, isTrue);
+    expect(transport.isRunning, isFalse);
+    await stdoutCtrl.close();
+  });
 }

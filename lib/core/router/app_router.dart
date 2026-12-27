@@ -451,6 +451,7 @@ class PlayerRoute extends GoRouteData with $PlayerRoute {
         item: $extra.item,
         videoUrl: $extra.videoUrl,
         episode: $extra.episode,
+        preloadedStreams: $extra.preloadedStreams,
       );
     }
     return VlcPlayerScreen(

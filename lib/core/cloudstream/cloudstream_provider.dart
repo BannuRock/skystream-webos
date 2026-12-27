@@ -158,21 +158,22 @@ class CloudStreamProvider extends SkyStreamProvider {
     required String providerName,
     DateTime? now,
   }) {
-    final type = _contentType(result['type'] as String?);
-    final title = result['name'] as String? ?? '';
+    final type = _contentType(_asString(result['type']));
+    final title = _asString(result['name']) ?? '';
     final episodes = <Episode>[];
 
-    final dataUrl = (result['dataUrl'] as String?)?.trim();
-    final magnet = result['magnet'] as String? ?? result['torrent'] as String?;
+    final dataUrl = _text(result['dataUrl']);
+    final magnet = _text(result['magnet']) ?? _text(result['torrent']);
     // A blank data URL is a film not out yet (CloudStream marks it coming soon): nothing to play.
-    if (dataUrl != null && dataUrl.isNotEmpty) {
+    if (dataUrl != null) {
       episodes.add(Episode(name: title, url: _token(dataUrl), season: 1, episode: 1));
     } else if (magnet != null) {
       episodes.add(Episode(name: title, url: _token(magnet, torrent: true), season: 1, episode: 1));
     } else {
       final raw = _list(result['episodes']);
       for (var i = 0; i < raw.length; i++) {
-        episodes.add(_episode(raw[i], i));
+        final ep = _episode(raw[i], i);
+        if (ep != null) episodes.add(ep);
       }
     }
 
@@ -190,14 +191,14 @@ class CloudStreamProvider extends SkyStreamProvider {
       posterUrl: poster ?? background ?? '',
       bannerUrl: background,
       logoUrl: _text(result['logoUrl']),
-      description: _decode(result['plot'] as String?),
+      description: _decode(_asString(result['plot'])),
       contentType: type,
       provider: packageName,
       headers: _stringMap(result['posterHeaders']),
-      year: (result['year'] as num?)?.toInt(),
-      score: (result['score'] as num?)?.toDouble(),
-      duration: (result['duration'] as num?)?.toInt(),
-      status: switch (result['showStatus']) {
+      year: _asInt(result['year']),
+      score: _asDouble(result['score']),
+      duration: _asInt(result['duration']),
+      status: switch (_asString(result['showStatus'])) {
         'Completed' => ShowStatus.completed,
         'Ongoing' => ShowStatus.ongoing,
         _ => ShowStatus.unknown,
@@ -221,31 +222,38 @@ class CloudStreamProvider extends SkyStreamProvider {
       comingSoon: result['comingSoon'] == true,
       seasonNames: [
         for (final season in _list(result['seasonNames']))
-          if (season['season'] is num) SeasonName.fromJson(season),
+          if (_asInt(season['season']) case final seasonNum?)
+            SeasonName(
+              season: seasonNum,
+              name: _asString(season['name']),
+              displaySeason: _asInt(season['displaySeason']),
+            ),
       ],
       episodes: episodes,
     );
   }
 
-  static Episode _episode(Map<String, dynamic> ep, int index) {
-    final number = (ep['episode'] as num?)?.toInt() ?? index + 1;
-    final name = (ep['name'] as String?)?.trim();
-    final millis = (ep['date'] as num?)?.toInt();
+  static Episode? _episode(Map<String, dynamic> ep, int index) {
+    final data = _asString(ep['data']);
+    if (data == null || data.isEmpty) return null;
+    final number = _asInt(ep['episode']) ?? index + 1;
+    final name = _text(ep['name']);
+    final millis = _asInt(ep['date']);
     final airedAt =
         millis == null || millis.abs() > _maxDateMs ? null : DateTime.fromMillisecondsSinceEpoch(millis, isUtc: true);
     return Episode(
-      name: name != null && name.isNotEmpty ? _unescape.convert(name) : 'Episode $number',
-      url: _token(ep['data'] as String),
-      season: (ep['season'] as num?)?.toInt() ?? 1,
+      name: name != null ? _unescape.convert(name) : 'Episode $number',
+      url: _token(data),
+      season: _asInt(ep['season']) ?? 1,
       episode: number,
-      description: _decode(ep['description'] as String?),
-      posterUrl: ep['posterUrl'] as String?,
-      rating: (ep['score'] as num?)?.toDouble(),
-      runtime: (ep['runTime'] as num?)?.toInt(),
+      description: _decode(_asString(ep['description'])),
+      posterUrl: _text(ep['posterUrl']),
+      rating: _asDouble(ep['score']),
+      runtime: _asInt(ep['runTime']),
       airedAt: airedAt,
       // The text the player's episode list shows.
       airDate: airedAt?.toIso8601String().substring(0, 10),
-      dubStatus: switch ((ep['dub'] as String?)?.toLowerCase()) {
+      dubStatus: switch (_asString(ep['dub'])?.toLowerCase()) {
         'dubbed' => DubStatus.dubbed,
         'subbed' => DubStatus.subbed,
         _ => DubStatus.none,
@@ -280,15 +288,43 @@ class CloudStreamProvider extends SkyStreamProvider {
   /// Seconds, as CloudStream sends it; gone once it has passed, as CloudStream hides it.
   static NextAiring? _nextAiring(Object? value, DateTime now) {
     if (value is! Map) return null;
-    final unixTime = (value['unixTime'] as num?)?.toInt();
-    final episode = (value['episode'] as num?)?.toInt();
+    final unixTime = _asInt(value['unixTime']);
+    final episode = _asInt(value['episode']);
     if (unixTime == null || episode == null || unixTime.abs() > _maxDateMs ~/ 1000) return null;
     if (unixTime * 1000 <= now.millisecondsSinceEpoch) return null;
-    return NextAiring(episode: episode, unixTime: unixTime, season: (value['season'] as num?)?.toInt());
+    return NextAiring(episode: episode, unixTime: unixTime, season: _asInt(value['season']));
+  }
+
+  static String? _asString(Object? value) {
+    if (value == null) return null;
+    if (value is String) return value;
+    return value.toString();
+  }
+
+  static int? _asInt(Object? value) {
+    if (value is int) return value;
+    if (value is num) return value.toInt();
+    if (value is String) {
+      final trimmed = value.trim();
+      if (trimmed.isEmpty) return null;
+      return int.tryParse(trimmed) ?? double.tryParse(trimmed)?.toInt();
+    }
+    return null;
+  }
+
+  static double? _asDouble(Object? value) {
+    if (value is double) return value;
+    if (value is num) return value.toDouble();
+    if (value is String) {
+      final trimmed = value.trim();
+      if (trimmed.isEmpty) return null;
+      return double.tryParse(trimmed);
+    }
+    return null;
   }
 
   static String? _text(Object? value) {
-    final text = value is String ? value.trim() : null;
+    final text = _asString(value)?.trim();
     return text == null || text.isEmpty ? null : text;
   }
 
@@ -311,17 +347,18 @@ class CloudStreamProvider extends SkyStreamProvider {
     final subtitles = await _subtitles(_list(result['subtitles']));
     return [
       for (final link in _list(result['links']))
-        StreamResult(
-          url: link['url'] as String,
-          source: _label(link),
-          providerName: name,
-          quality: _adaptiveQuality(link),
-          headers: _headers(link),
-          subtitles: subtitles,
-          drmKid: (link['drm'] as Map?)?['kid'] as String?,
-          drmKey: (link['drm'] as Map?)?['key'] as String?,
-          licenseUrl: (link['drm'] as Map?)?['licenseUrl'] as String?,
-        ),
+        if (_text(link['url']) case final linkUrl?)
+          StreamResult(
+            url: linkUrl,
+            source: _label(link),
+            providerName: name,
+            quality: _adaptiveQuality(link),
+            headers: _headers(link),
+            subtitles: subtitles,
+            drmKid: _text((link['drm'] as Map?)?['kid']),
+            drmKey: _text((link['drm'] as Map?)?['key']),
+            licenseUrl: _text((link['drm'] as Map?)?['licenseUrl']),
+          ),
     ];
   }
 
@@ -329,13 +366,13 @@ class CloudStreamProvider extends SkyStreamProvider {
       _searchItem(item, provider: stampProvider ? packageName : null);
 
   static MultimediaItem _searchItem(Map<String, dynamic> item, {String? provider}) => MultimediaItem(
-    title: item['name'] as String? ?? '',
-    url: item['url'] as String,
-    posterUrl: item['posterUrl'] as String? ?? '',
-    contentType: _contentType(item['type'] as String?),
+    title: _asString(item['name']) ?? '',
+    url: _asString(item['url']) ?? '',
+    posterUrl: _asString(item['posterUrl']) ?? '',
+    contentType: _contentType(_asString(item['type'])),
     provider: provider,
-    year: (item['year'] as num?)?.toInt(),
-    headers: (item['posterHeaders'] as Map?)?.cast<String, String>(),
+    year: _asInt(item['year']),
+    headers: _stringMap(item['posterHeaders']),
   );
 
   /// CloudStream episode data can be anything (a path, JSON...), and the player treats some
@@ -364,8 +401,8 @@ class CloudStreamProvider extends SkyStreamProvider {
 
   /// "Server · 1080p". SkyStream reads the quality back from this label.
   static String _label(Map<String, dynamic> link) {
-    final name = (link['name'] as String?)?.trim().isNotEmpty == true ? link['name'] as String : link['source'] as String? ?? 'Link';
-    final quality = (link['quality'] as num?)?.toInt() ?? 0;
+    final name = _text(link['name']) ?? _text(link['source']) ?? 'Link';
+    final quality = _asInt(link['quality']) ?? 0;
     // CloudStream's Qualities.Unknown is 400, and 0 or less means none.
     final known = quality > 0 && quality != 400 && !name.contains('${quality}p');
     return known ? '$name · ${quality}p' : name;
@@ -376,7 +413,7 @@ class CloudStreamProvider extends SkyStreamProvider {
   /// qualities. Null for anything else: a known quality is in the label, and so is one the
   /// link's name states ("… 360p", "… HD"), which it is ranked by as before.
   static int? _adaptiveQuality(Map<String, dynamic> link) {
-    final quality = (link['quality'] as num?)?.toInt() ?? 0;
+    final quality = _asInt(link['quality']) ?? 0;
     final known = quality > 0 && quality != 400;
     return !known && link['type'] == 'M3U8' && !labelStatesQuality(_label(link))
         ? 0

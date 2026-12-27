@@ -279,13 +279,24 @@ class _ExploreCarouselState extends ConsumerState<ExploreCarousel>
           ),
           _CarouselPrevIntent: CallbackAction<_CarouselPrevIntent>(
             onInvoke: (_) {
-              _goToPreviousSlide();
+              if (_currentSlide == 0 || widget.movies.length <= 1) {
+                FocusManager.instance.primaryFocus
+                    ?.focusInDirection(TraversalDirection.left);
+              } else {
+                _goToPreviousSlide();
+              }
               return null;
             },
           ),
           _CarouselNextIntent: CallbackAction<_CarouselNextIntent>(
             onInvoke: (_) {
-              _goToNextSlide();
+              if (_currentSlide >= widget.movies.length - 1 ||
+                  widget.movies.length <= 1) {
+                FocusManager.instance.primaryFocus
+                    ?.focusInDirection(TraversalDirection.right);
+              } else {
+                _goToNextSlide();
+              }
               return null;
             },
           ),

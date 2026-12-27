@@ -27,6 +27,7 @@ import '../../../core/extensions/models/extension_plugin.dart';
 
 import '../../../l10n/generated/app_localizations.dart';
 
+import 'package:skystream/core/domain/entity/multimedia_item.dart';
 import 'package:skystream/core/extensions/extension_manager.dart';
 import 'package:skystream/core/extensions/base_provider.dart';
 import 'package:skystream/core/router/app_router.dart';
@@ -342,105 +343,157 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
       HomeError(:final message) => _checkGate(
         _buildErrorState(context, message, ref),
       ),
-      HomeSuccess(:final data) => _withGradientEdgeHint(
-        RefreshIndicator(
-          onRefresh: () async => ref.read(homeDataProvider.notifier).fetch(),
-          child: CustomScrollView(
-            controller: _scrollController,
-            slivers: [
-              if (data.containsKey('Trending'))
-                SliverToBoxAdapter(
-                  child: ExploreCarousel(
-                    movies: data['Trending']!.take(7).toList(),
-                    scrollController: _scrollController,
-                    onNavigateUp: () => _firstActionFocusNode.requestFocus(),
-                    onControllerReady: (c) =>
-                        setState(() => _carouselController = c),
-                    onTap: (item) {
-                      DetailsRoute($extra: DetailsRouteExtra(item: item))
-                          .push<void>(context);
-                    },
+      HomeSuccess(:final data) => () {
+        final nonEmptyEntries = data.entries
+            .where((e) => e.value.isNotEmpty)
+            .toList(growable: false);
+        final hasHistory = watchHistoryEnabled && history.isNotEmpty;
+        final hasSynced = syncedProgressAsync.asData?.value.isNotEmpty == true;
+        if (nonEmptyEntries.isEmpty && !hasHistory && !hasSynced) {
+          final activeName = ref.read(activeProviderProvider)?.name ?? l10n.none;
+          return Center(
+            child: Padding(
+              padding: const EdgeInsets.all(24.0),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(
+                    Icons.inbox_outlined,
+                    size: 64,
+                    color: Theme.of(context)
+                        .colorScheme
+                        .onSurfaceVariant
+                        .withValues(alpha: 0.7),
                   ),
-                )
-              else if (data.isNotEmpty)
-                SliverToBoxAdapter(
-                  child: ExploreCarousel(
-                    movies: data.values.first.take(7).toList(),
-                    scrollController: _scrollController,
-                    onNavigateUp: () => _firstActionFocusNode.requestFocus(),
-                    onControllerReady: (c) =>
-                        setState(() => _carouselController = c),
-                    onTap: (item) {
-                      DetailsRoute($extra: DetailsRouteExtra(item: item))
-                          .push<void>(context);
-                    },
+                  const SizedBox(height: 16),
+                  Text(
+                    'No content returned by $activeName',
+                    textAlign: TextAlign.center,
+                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                          fontWeight: FontWeight.w600,
+                        ),
                   ),
-                )
-              else if (!isWidescreen)
-                // No carousel — add top padding so content below doesn't
-                // overlap with the transparent app bar (mobile only).
-                SliverPadding(
-                  padding: EdgeInsets.only(
-                    top: MediaQuery.of(context).padding.top + kToolbarHeight,
+                  const SizedBox(height: 8),
+                  Text(
+                    'This extension may have no home feed, or the source returned an empty list.',
+                    textAlign: TextAlign.center,
+                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                          color: Theme.of(context).colorScheme.onSurfaceVariant,
+                        ),
                   ),
-                ),
+                  const SizedBox(height: 24),
+                  Wrap(
+                    spacing: 12,
+                    runSpacing: 12,
+                    alignment: WrapAlignment.center,
+                    children: [
+                      FilledButton.icon(
+                        onPressed: () => ref.read(homeDataProvider.notifier).fetch(),
+                        icon: const Icon(Icons.refresh_rounded),
+                        label: Text(l10n.retry),
+                      ),
+                      OutlinedButton.icon(
+                        onPressed: () => _showProviderSelector(context, ref),
+                        icon: const Icon(Icons.extension_rounded),
+                        label: const Text('Select Provider'),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          );
+        }
 
-              if (watchHistoryEnabled && history.isNotEmpty)
-                SliverToBoxAdapter(
-                  child: ContinueWatchingSection(
-                    title: l10n.continueWatching,
-                    items: history.cast<HistoryItem>(),
-                  ),
-                ),
+        final heroEntry = nonEmptyEntries.cast<MapEntry<String, List<MultimediaItem>>?>().firstWhere(
+              (e) => e!.key == 'Trending',
+              orElse: () => nonEmptyEntries.isNotEmpty ? nonEmptyEntries.first : null,
+            );
+        final listEntries = nonEmptyEntries
+            .where((e) => e.key != 'Trending')
+            .toList(growable: false);
 
-              if (syncedProgressAsync.asData?.value.isNotEmpty == true)
-                SliverToBoxAdapter(
-                  child: SyncedProgressSection(
-                    title: 'Synced from Trakt',
-                    items: syncedProgressAsync.asData!.value,
-                    onItemTap: (item) {
-                      // Pre-fill search query and navigate to Search tab
-                      ref.read(searchQueryProvider.notifier).set(item.title);
-                      const SearchRoute().go(context);
-                    },
-                  ),
-                ),
-
-              SliverList(
-                delegate: SliverChildBuilderDelegate(
-                  (context, index) {
-                    final filteredEntries = data.entries
-                        .where((e) => e.key != 'Trending')
-                        .toList();
-                    if (index >= filteredEntries.length) return null;
-                    final entry = filteredEntries[index];
-                    return MediaHorizontalList(
-                      title: entry.key,
-                      mediaList: entry.value,
-                      category: ViewAllCategory.providerContent,
-                      showViewAll: true,
+        return _withGradientEdgeHint(
+          RefreshIndicator(
+            onRefresh: () async => ref.read(homeDataProvider.notifier).fetch(),
+            child: CustomScrollView(
+              controller: _scrollController,
+              slivers: [
+                if (heroEntry != null)
+                  SliverToBoxAdapter(
+                    child: ExploreCarousel(
+                      movies: heroEntry.value.take(7).toList(),
+                      scrollController: _scrollController,
+                      onNavigateUp: () => _firstActionFocusNode.requestFocus(),
+                      onControllerReady: (c) =>
+                          setState(() => _carouselController = c),
                       onTap: (item) {
                         DetailsRoute($extra: DetailsRouteExtra(item: item))
                             .push<void>(context);
                       },
-                      heroTagPrefix: 'home',
-                    );
-                  },
-                  childCount: data.entries
-                      .where((e) => e.key != 'Trending')
-                      .length,
-                ),
-              ),
+                    ),
+                  )
+                else if (!isWidescreen)
+                  // No carousel — add top padding so content below doesn't
+                  // overlap with the transparent app bar (mobile only).
+                  SliverPadding(
+                    padding: EdgeInsets.only(
+                      top: MediaQuery.of(context).padding.top + kToolbarHeight,
+                    ),
+                  ),
 
-              SliverPadding(
-                padding: EdgeInsets.only(
-                  bottom: LayoutConstants.shellBottomContentPadding(context),
+                if (hasHistory)
+                  SliverToBoxAdapter(
+                    child: ContinueWatchingSection(
+                      title: l10n.continueWatching,
+                      items: history.cast<HistoryItem>(),
+                    ),
+                  ),
+
+                if (hasSynced)
+                  SliverToBoxAdapter(
+                    child: SyncedProgressSection(
+                      title: 'Synced from Trakt',
+                      items: syncedProgressAsync.asData!.value,
+                      onItemTap: (item) {
+                        // Pre-fill search query and navigate to Search tab
+                        ref.read(searchQueryProvider.notifier).set(item.title);
+                        const SearchRoute().go(context);
+                      },
+                    ),
+                  ),
+
+                SliverList(
+                  delegate: SliverChildBuilderDelegate(
+                    (context, index) {
+                      if (index >= listEntries.length) return null;
+                      final entry = listEntries[index];
+                      return MediaHorizontalList(
+                        title: entry.key,
+                        mediaList: entry.value,
+                        category: ViewAllCategory.providerContent,
+                        showViewAll: true,
+                        onTap: (item) {
+                          DetailsRoute($extra: DetailsRouteExtra(item: item))
+                              .push<void>(context);
+                        },
+                        heroTagPrefix: 'home',
+                      );
+                    },
+                    childCount: listEntries.length,
+                  ),
                 ),
-              ),
-            ],
+
+                SliverPadding(
+                  padding: EdgeInsets.only(
+                    bottom: LayoutConstants.shellBottomContentPadding(context),
+                  ),
+                ),
+              ],
+            ),
           ),
-        ),
-      ),
+        );
+      }(),
     };
   }
 

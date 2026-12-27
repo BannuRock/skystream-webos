@@ -219,7 +219,10 @@ class UpdateService {
           macosAssets.firstWhereOrNull(
             (a) => a.name.toLowerCase().endsWith('.zip'),
           );
-    } else if (Platform.isLinux) {
+    } else if (Platform.isLinux &&
+        !const bool.fromEnvironment('WEBOS', defaultValue: false) &&
+        Platform.operatingSystem.toLowerCase() != 'webos' &&
+        !Platform.environment.containsKey('WEBOS_APP_ID')) {
       final version = Platform.version.toLowerCase();
       return linuxAsset(
         assets,

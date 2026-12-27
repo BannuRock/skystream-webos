@@ -358,7 +358,10 @@ class ExternalPlayerService {
         return await _launchMacOS(normalizedUrl, player, headers: headers);
       } else if (Platform.isWindows) {
         return await _launchWindows(normalizedUrl, player, headers: headers);
-      } else if (Platform.isLinux) {
+      } else if (Platform.isLinux &&
+          !const bool.fromEnvironment('WEBOS', defaultValue: false) &&
+          Platform.operatingSystem.toLowerCase() != 'webos' &&
+          !Platform.environment.containsKey('WEBOS_APP_ID')) {
         return await _launchLinux(normalizedUrl, player, headers: headers);
       }
     } catch (e) {

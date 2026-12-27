@@ -53,22 +53,27 @@ class WebOsArtTransport {
     required this._writeLine,
     required this._closeProcess,
     required Sha256Provider sha256Provider,
-  }) : _sha256 = sha256Provider {
+    Duration? idleShutdown,
+  })  : _sha256 = sha256Provider,
+        _idleShutdown = idleShutdown {
     _stdoutSub = stdout
         .transform(const Utf8Decoder(allowMalformed: true))
         .transform(const LineSplitter())
         .listen(_onLine, onDone: _onStreamClosed);
+    _resetIdleTimer();
   }
 
   final void Function(String line) _writeLine;
   final Future<void> Function() _closeProcess;
   final Sha256Provider _sha256;
+  final Duration? _idleShutdown;
   late final StreamSubscription<String> _stdoutSub;
 
   final _events = StreamController<String>.broadcast();
   final _pending = <String, _ArtRequestBucket>{};
   final _providerSections = <String, List<String>>{};
   final _ready = Completer<void>();
+  Timer? _idleTimer;
   bool _closing = false;
   bool _closed = false;
   int _seq = 0;
@@ -77,25 +82,41 @@ class WebOsArtTransport {
   Future<void> get ready => _ready.future;
   Stream<String> get events => _events.stream;
 
+  void _resetIdleTimer() {
+    final timeout = _idleShutdown;
+    _idleTimer?.cancel();
+    if (timeout == null || timeout <= Duration.zero || _closing || _closed) {
+      return;
+    }
+    _idleTimer = Timer(timeout, () {
+      if (_pending.isEmpty && isRunning) {
+        unawaited(close());
+      } else {
+        _resetIdleTimer();
+      }
+    });
+  }
+
   /// Prepares the AOT boot image symlink matching `AOT.json`'s `stable_path`,
   /// falling back to imageless startup if unavailable.
   static Future<({String baseDir, List<String> aotArgs})> _prepareAot(String runtimeDir) async {
-    final aotFile = File('$runtimeDir/AOT.json');
+    final absoluteRuntimeDir = Directory(runtimeDir).absolute.path;
+    final aotFile = File('$absoluteRuntimeDir/AOT.json');
     if (!await aotFile.exists()) {
-      return (baseDir: runtimeDir, aotArgs: const <String>[]);
+      return (baseDir: absoluteRuntimeDir, aotArgs: const <String>[]);
     }
     try {
       final aot = jsonDecode(await aotFile.readAsString());
       if (aot is! Map<String, dynamic>) {
-        return (baseDir: runtimeDir, aotArgs: const <String>[]);
+        return (baseDir: absoluteRuntimeDir, aotArgs: const <String>[]);
       }
       final stablePath = aot['stable_path'] as String?;
       final bcpEntries = (aot['bootclasspath'] as List?)?.whereType<String>().toList() ?? const [];
       if (stablePath == null || stablePath.isEmpty || bcpEntries.isEmpty) {
-        return (baseDir: runtimeDir, aotArgs: const <String>[]);
+        return (baseDir: absoluteRuntimeDir, aotArgs: const <String>[]);
       }
       if (bcpEntries.any((entry) => entry.contains('..'))) {
-        return (baseDir: runtimeDir, aotArgs: const <String>[]);
+        return (baseDir: absoluteRuntimeDir, aotArgs: const <String>[]);
       }
 
       final parent = File(stablePath).parent;
@@ -105,9 +126,9 @@ class WebOsArtTransport {
       if (entityType == FileSystemEntityType.link) {
         await link.delete();
       } else if (entityType != FileSystemEntityType.notFound) {
-        return (baseDir: runtimeDir, aotArgs: const <String>[]);
+        return (baseDir: absoluteRuntimeDir, aotArgs: const <String>[]);
       }
-      await link.create(runtimeDir);
+      await link.create(absoluteRuntimeDir);
 
       final image = (aot['image'] as String?) ?? 'boot/boot.art';
       final bcp = bcpEntries.map((entry) => '$stablePath/$entry').join(':');
@@ -116,7 +137,7 @@ class WebOsArtTransport {
         aotArgs: <String>['-Ximage:$stablePath/$image', '-Xbootclasspath:$bcp'],
       );
     } catch (_) {
-      return (baseDir: runtimeDir, aotArgs: const <String>[]);
+      return (baseDir: absoluteRuntimeDir, aotArgs: const <String>[]);
     }
   }
 
@@ -231,6 +252,7 @@ class WebOsArtTransport {
         }
       },
       sha256Provider: sha256Provider,
+      idleShutdown: config.idleShutdown,
     );
 
     await transport.ready.timeout(readyTimeout);
@@ -243,25 +265,30 @@ class WebOsArtTransport {
     required void Function(String line) writeLine,
     Future<void> Function()? closeProcess,
     Sha256Provider? sha256Provider,
+    Duration? idleShutdown,
   }) =>
       WebOsArtTransport._(
         stdout: stdout,
         writeLine: writeLine,
         closeProcess: closeProcess ?? () async {},
         sha256Provider: sha256Provider ?? (_) async => '0' * 64,
+        idleShutdown: idleShutdown,
       );
 
   /// Sends a SkyStream `Cs3Engine` JSON request and returns a `Cs3Engine` JSON response.
   Future<String> send(int id, String rawRequest) async {
     if (!isRunning) throw StateError('webOS ART runtime is stopped');
+    _resetIdleTimer();
     final req = jsonDecode(rawRequest) as Map<String, dynamic>;
     final method = req['method'] as String;
     final params = (req['params'] as Map<String, dynamic>?) ?? const {};
 
     try {
       final result = await _dispatch(method, params);
+      _resetIdleTimer();
       return jsonEncode({'id': id, 'result': result});
     } on _ArtError catch (e) {
+      _resetIdleTimer();
       return jsonEncode({
         'id': id,
         'error': {'type': e.type, 'message': e.message},
@@ -462,6 +489,8 @@ class WebOsArtTransport {
 
   void _onStreamClosed() {
     _closed = true;
+    _idleTimer?.cancel();
+    _idleTimer = null;
     final err = _ArtError('RuntimeExited', 'webOS ART process terminated');
     for (final bucket in _pending.values) {
       if (!bucket.completer.isCompleted) bucket.completer.completeError(err);
@@ -596,12 +625,76 @@ class WebOsArtTransport {
     return sections;
   }
 
+  static int? _coerceInt(Object? value) {
+    if (value is int) return value;
+    if (value is num) return value.toInt();
+    if (value is String) {
+      final trimmed = value.trim();
+      if (trimmed.isEmpty) return null;
+      return int.tryParse(trimmed) ?? double.tryParse(trimmed)?.toInt();
+    }
+    return null;
+  }
+
+  static double? _coerceDouble(Object? value) {
+    if (value is double) return value;
+    if (value is num) return value.toDouble();
+    if (value is String) {
+      final trimmed = value.trim();
+      if (trimmed.isEmpty) return null;
+      return double.tryParse(trimmed);
+    }
+    return null;
+  }
+
+  static Map<String, dynamic> _normalizeEpisode(Map<String, dynamic> raw) {
+    final normalized = Map<String, dynamic>.from(raw);
+    for (final key in const ['episode', 'season', 'date', 'runTime']) {
+      if (normalized.containsKey(key) && normalized[key] != null) {
+        final parsed = _coerceInt(normalized[key]);
+        if (parsed != null) {
+          normalized[key] = parsed;
+        } else if (normalized[key] is String) {
+          normalized.remove(key);
+        }
+      }
+    }
+    if (normalized.containsKey('score') && normalized['score'] != null) {
+      final parsed = _coerceDouble(normalized['score']);
+      if (parsed != null) {
+        normalized['score'] = parsed;
+      } else if (normalized['score'] is String) {
+        normalized.remove('score');
+      }
+    }
+    return normalized;
+  }
+
   static Map<String, dynamic> _normalizeDetails(
     Map<String, dynamic> raw,
     List<Map<String, dynamic>> episodes,
   ) {
+    final normalized = Map<String, dynamic>.from(raw);
+    for (final key in const ['year', 'duration']) {
+      if (normalized.containsKey(key) && normalized[key] != null) {
+        final parsed = _coerceInt(normalized[key]);
+        if (parsed != null) {
+          normalized[key] = parsed;
+        } else if (normalized[key] is String) {
+          normalized.remove(key);
+        }
+      }
+    }
+    if (normalized.containsKey('score') && normalized['score'] != null) {
+      final parsed = _coerceDouble(normalized['score']);
+      if (parsed != null) {
+        normalized['score'] = parsed;
+      } else if (normalized['score'] is String) {
+        normalized.remove('score');
+      }
+    }
     final trailers = <Map<String, dynamic>>[];
-    final rawTrailers = raw['trailers'];
+    final rawTrailers = normalized['trailers'];
     if (rawTrailers is List) {
       for (final entry in rawTrailers) {
         if (entry is String && entry.trim().isNotEmpty) {
@@ -613,9 +706,10 @@ class WebOsArtTransport {
     }
 
     return {
-      ...raw,
-      'episodes': episodes,
-      if (raw['seasonNames'] == null && raw['seasons'] != null) 'seasonNames': raw['seasons'],
+      ...normalized,
+      'episodes': episodes.map(_normalizeEpisode).toList(growable: false),
+      if (normalized['seasonNames'] == null && normalized['seasons'] != null)
+        'seasonNames': normalized['seasons'],
       if (rawTrailers != null) 'trailers': trailers,
     };
   }
@@ -624,9 +718,13 @@ class WebOsArtTransport {
     final type = raw['type'] ??
         raw['linkType'] ??
         (raw['isM3u8'] == true ? 'M3U8' : (raw['isDash'] == true ? 'DASH' : null));
+    final quality = raw.containsKey('quality') && raw['quality'] != null
+        ? _coerceInt(raw['quality'])
+        : null;
     return {
       ...raw,
       if (type != null) 'type': type.toString(),
+      if (raw.containsKey('quality') && quality != null) 'quality': quality,
     };
   }
 
@@ -643,6 +741,8 @@ class WebOsArtTransport {
   Future<void> close() async {
     if (_closing) return;
     _closing = true;
+    _idleTimer?.cancel();
+    _idleTimer = null;
     await _closeProcess();
     await _stdoutSub.cancel();
     await _events.close();

@@ -4,10 +4,12 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:wakelock_plus_platform_interface/wakelock_plus_platform_interface.dart';
 
+import '../webos/webos_platform.dart';
+
 /// On Linux, routes wakelock_plus through [OneInhibitorWakelock]. Called before anything keeps the screen awake:
 /// wakelock_plus takes its platform instance on first use.
 void installLinuxWakelock({@visibleForTesting bool? linux}) {
-  if (!(linux ?? Platform.isLinux)) return;
+  if (!(linux ?? (!isWebOs && Platform.isLinux))) return;
   WakelockPlusPlatformInterface.instance = OneInhibitorWakelock(WakelockPlusPlatformInterface.instance);
 }
 
