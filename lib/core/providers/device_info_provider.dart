@@ -4,6 +4,7 @@ import 'package:device_info_plus/device_info_plus.dart';
 import 'package:flutter/foundation.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
+import '../webos/webos_platform.dart';
 import 'device_memory.dart';
 
 part 'device_info_provider.g.dart';
@@ -76,6 +77,10 @@ bool obeysOrientationRequests({
 
 @riverpod
 Future<DeviceProfile> deviceProfile(Ref ref) async {
+  if (!kIsWeb && isWebOs) {
+    return webOsUa82Profile;
+  }
+
   bool isTv = false;
   bool isTablet = false;
   bool isDesktopOS = false;

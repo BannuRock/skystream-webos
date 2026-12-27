@@ -16,6 +16,8 @@ import 'package:skystream/l10n/generated/app_localizations.dart';
 
 import '../../../core/providers/locale_provider.dart';
 import '../../../core/router/app_router.dart';
+import '../../phone_companion/application/phone_companion_provider.dart';
+import '../../phone_companion/presentation/phone_companion_dialog.dart';
 import 'cache_provider.dart';
 
 class SettingsScreen extends ConsumerWidget {
@@ -80,8 +82,17 @@ class SettingsScreen extends ConsumerWidget {
                       icon: Icons.dashboard_customize_rounded,
                       title: 'Stremio Add-ons',
                       subtitle: 'Manage and discover installed add-ons',
-                      isLast: true,
                       onTap: () => const AddonsRoute().go(context),
+                    ),
+                    SettingsTile(
+                      icon: Icons.qr_code_2_rounded,
+                      title: 'Phone Helper & Remote (QR)',
+                      subtitle: 'Add extensions, upload .cs3, type & control from phone',
+                      isLast: true,
+                      onTap: () => PhoneCompanionDialog.show(
+                        context,
+                        ref.read(phoneCompanionServerProvider),
+                      ),
                     ),
                   ],
                 ),

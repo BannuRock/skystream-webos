@@ -12,6 +12,8 @@ import 'package:skystream/features/addons/presentation/addon_detail_screen.dart'
 import 'package:skystream/features/addons/presentation/addon_catalog_screen.dart';
 import 'package:skystream/features/settings/presentation/settings_screen.dart';
 import 'package:skystream/features/player/presentation/vlc/vlc_player_screen.dart';
+import '../webos/webos_platform.dart';
+import '../webos/webos_video_player_screen.dart';
 import '../../features/extensions/screens/extensions_screen.dart';
 import '../../features/nuvio/presentation/nuvio_plugins_screen.dart';
 import '../../features/cloudstream/presentation/cloudstream_screen.dart';
@@ -444,6 +446,13 @@ class PlayerRoute extends GoRouteData with $PlayerRoute {
 
   @override
   Widget build(BuildContext context, GoRouterState state) {
+    if (!kIsWeb && isWebOs) {
+      return WebOsVideoPlayerScreen(
+        item: $extra.item,
+        videoUrl: $extra.videoUrl,
+        episode: $extra.episode,
+      );
+    }
     return VlcPlayerScreen(
       item: $extra.item,
       videoUrl: $extra.videoUrl,

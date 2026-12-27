@@ -1,0 +1,19 @@
+{
+  "id": "org.skystream.webos",
+  "version": "0.1.0",
+  "vendor": "SkyStream Community",
+  "type": "flutter",
+  "main": "main.dart",
+  "title": "SkyStream TV",
+  "icon": "icon.png",
+  "largeIcon": "largeIcon.png",
+  "resolution": "1920x1080",
+  "transparent": true,
+  "disableBackHistoryAPI": true,
+  "handlesRelaunch": true,
+  "requiredMemory": 128,
+  "accessibility": {
+    "supportsAudioGuidance": false
+  },
+  "appDescription": "Cross-platform media client with QuickJS-ng, Stremio, Nuvio, optional on-demand CloudStream (.cs3) runtime, and QR phone companion."
+}

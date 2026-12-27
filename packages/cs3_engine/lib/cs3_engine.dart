@@ -12,6 +12,8 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 
+import 'webos_art_transport.dart';
+
 class Cs3EngineException implements Exception {
   Cs3EngineException(this.type, this.message, [this.trace]);
 
@@ -33,10 +35,25 @@ class Cs3Engine {
   /// is the `java` executable to run it with (17 or newer); without it, the `CS3_JAVA`
   /// environment variable, then the Java runtime the build bundles (see tool/build_runtime.dart),
   /// then the machine's Java.
-  static Future<Cs3Engine> start({required String dataDir, String? java}) async {
-    final transport = Platform.isAndroid || Platform.isIOS
-        ? _ChannelTransport(dataDir)
-        : await _SidecarTransport.start(dataDir, java);
+  static Future<Cs3Engine> start({required String dataDir, String? java, WebOsArtConfig? webOsArtConfig}) async {
+    final _Transport transport;
+    if (Platform.operatingSystem.toLowerCase() == 'webos' || webOsArtConfig != null) {
+      final config = webOsArtConfig ??
+          WebOsArtConfig(
+            runtimeDir: 'runtime/runtime-aarch64',
+            dataDir: dataDir,
+          );
+      transport = _WebOsArtTransportAdapter(
+        await WebOsArtTransport.start(
+          config,
+          sha256Provider: _sha256ViaSystemTool,
+        ),
+      );
+    } else if (Platform.isAndroid || Platform.isIOS) {
+      transport = _ChannelTransport(dataDir);
+    } else {
+      transport = await _SidecarTransport.start(dataDir, java);
+    }
     return Cs3Engine._(transport);
   }
 
@@ -467,4 +484,38 @@ class _SidecarTransport implements _Transport {
     }
     await _events.close();
   }
+}
+
+class _WebOsArtTransportAdapter implements _Transport {
+  _WebOsArtTransportAdapter(this._inner);
+
+  final WebOsArtTransport _inner;
+
+  @override
+  bool get isRunning => _inner.isRunning;
+
+  @override
+  Future<String> send(int id, String request) => _inner.send(id, request);
+
+  @override
+  Stream<String> get events => _inner.events;
+
+  @override
+  Future<void> close() => _inner.close();
+}
+
+Future<String> _sha256ViaSystemTool(String path) async {
+  final result = await Process.run('sha256sum', [path]);
+  if (result.exitCode != 0) {
+    throw Cs3EngineException(
+      'Sha256Failed',
+      'Unable to compute SHA-256 for $path: ${result.stderr}',
+    );
+  }
+  final out = (result.stdout as String).trim();
+  final parts = out.split(RegExp(r'\s+'));
+  if (parts.isEmpty || parts.first.length != 64) {
+    throw Cs3EngineException('Sha256Failed', 'Unexpected sha256sum output for $path');
+  }
+  return parts.first.toLowerCase();
 }

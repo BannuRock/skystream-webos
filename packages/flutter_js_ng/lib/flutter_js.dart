@@ -45,9 +45,7 @@ JavascriptRuntime getJavascriptRuntime({
     runtime = QuickJsRuntime2(
         stackSize: stackSize,
         memoryLimit: memoryLimit > 0 ? memoryLimit : null);
-  } else if (Platform.isLinux) {
-    // runtime = FlutterJsLinuxWin()..init();
-    //runtime = JavascriptCoreRuntime(); //('f1.js');
+  } else if (Platform.isLinux || Platform.operatingSystem.toLowerCase() == 'webos') {
     final int stackSize = extraArgs?['stackSize'] ?? 1024 * 1024;
     final int memoryLimit = extraArgs?['memoryLimit'] ?? 0;
     runtime = QuickJsRuntime2(

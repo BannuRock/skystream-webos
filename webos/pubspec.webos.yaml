@@ -1,0 +1,65 @@
+# LG webOS 26 (flutter-webos) dependency overlay for SkyStream TV.
+#
+# Target device: LG UA82 (2025 UA8200, α7 AI Processor 4K Gen8, 2 GB RAM)
+# Firmware: 43.22.74 (webOS 26 Re:New)
+# Supported SDK: lg-flutter-webos/flutter-webos (Flutter 3.47.9, webOS NDK 11.4.0)
+#
+# Apply these entries to pubspec.yaml when building with `flutter-webos`:
+#   - video_player_webos is NOT endorsed, so it must be listed alongside video_player.
+#   - video_player_webos requires `"transparent": true` in webos/appinfo.json.
+#   - video_player_webos does NOT support `httpHeaders` or `setVolume`; SkyStream's
+#     LocalProxyService and WebOsVideoPlayerBridge handle those limitations.
+#   - For webOS 6–25 TVs, swap git URLs to https://github.com/Webos-Flutter-Legacy-TV/plugins.git.
+
+dependencies:
+  video_player: ^2.9.0
+  video_player_webos:
+    git:
+      url: https://github.com/lg-flutter-webos/plugins.git
+      path: packages/video_player
+      ref: main
+  path_provider_webos:
+    git:
+      url: https://github.com/lg-flutter-webos/plugins.git
+      path: packages/path_provider
+      ref: main
+  shared_preferences_webos:
+    git:
+      url: https://github.com/lg-flutter-webos/plugins.git
+      path: packages/shared_preferences
+      ref: main
+  connectivity_plus_webos:
+    git:
+      url: https://github.com/lg-flutter-webos/plugins.git
+      path: packages/connectivity_plus
+      ref: main
+  device_info_plus_webos:
+    git:
+      url: https://github.com/lg-flutter-webos/plugins.git
+      path: packages/device_info_plus
+      ref: main
+  package_info_plus_webos:
+    git:
+      url: https://github.com/lg-flutter-webos/plugins.git
+      path: packages/package_info_plus
+      ref: main
+  network_info_plus_webos:
+    git:
+      url: https://github.com/lg-flutter-webos/plugins.git
+      path: packages/network_info_plus
+      ref: main
+  flutter_secure_storage_webos:
+    git:
+      url: https://github.com/lg-flutter-webos/plugins.git
+      path: packages/flutter_secure_storage
+      ref: main
+  url_launcher_webos:
+    git:
+      url: https://github.com/lg-flutter-webos/plugins.git
+      path: packages/url_launcher
+      ref: main
+  webos_service_bridge:
+    git:
+      url: https://github.com/lg-flutter-webos/plugins.git
+      path: packages/webos_service_bridge
+      ref: main
