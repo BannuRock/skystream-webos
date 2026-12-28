@@ -256,13 +256,15 @@ class _ExploreCarouselState extends ConsumerState<ExploreCarousel>
         // unhandled arrow keys fall through to Flutter's default ScrollAction
         // which then scrolls the outer vertical CustomScrollView — exactly the
         // "Right pages carousel AND scrolls page vertically" bug we saw.
-        shortcuts: const <ShortcutActivator, Intent>{
-          SingleActivator(LogicalKeyboardKey.select): ActivateIntent(),
-          SingleActivator(LogicalKeyboardKey.enter): ActivateIntent(),
-          SingleActivator(LogicalKeyboardKey.space): ActivateIntent(),
-          SingleActivator(LogicalKeyboardKey.arrowUp): _CarouselUpIntent(),
-          SingleActivator(LogicalKeyboardKey.arrowLeft): _CarouselPrevIntent(),
-          SingleActivator(LogicalKeyboardKey.arrowRight): _CarouselNextIntent(),
+        shortcuts: <ShortcutActivator, Intent>{
+          const SingleActivator(LogicalKeyboardKey.select): const ActivateIntent(),
+          const SingleActivator(LogicalKeyboardKey.enter): const ActivateIntent(),
+          const SingleActivator(LogicalKeyboardKey.space): const ActivateIntent(),
+          const SingleActivator(LogicalKeyboardKey.arrowUp): const _CarouselUpIntent(),
+          if (_currentSlide > 0 && widget.movies.length > 1)
+            const SingleActivator(LogicalKeyboardKey.arrowLeft): const _CarouselPrevIntent(),
+          if (_currentSlide < widget.movies.length - 1 && widget.movies.length > 1)
+            const SingleActivator(LogicalKeyboardKey.arrowRight): const _CarouselNextIntent(),
         },
         actions: <Type, Action<Intent>>{
           ActivateIntent: CallbackAction<ActivateIntent>(
@@ -279,24 +281,13 @@ class _ExploreCarouselState extends ConsumerState<ExploreCarousel>
           ),
           _CarouselPrevIntent: CallbackAction<_CarouselPrevIntent>(
             onInvoke: (_) {
-              if (_currentSlide == 0 || widget.movies.length <= 1) {
-                FocusManager.instance.primaryFocus
-                    ?.focusInDirection(TraversalDirection.left);
-              } else {
-                _goToPreviousSlide();
-              }
+              _goToPreviousSlide();
               return null;
             },
           ),
           _CarouselNextIntent: CallbackAction<_CarouselNextIntent>(
             onInvoke: (_) {
-              if (_currentSlide >= widget.movies.length - 1 ||
-                  widget.movies.length <= 1) {
-                FocusManager.instance.primaryFocus
-                    ?.focusInDirection(TraversalDirection.right);
-              } else {
-                _goToNextSlide();
-              }
+              _goToNextSlide();
               return null;
             },
           ),

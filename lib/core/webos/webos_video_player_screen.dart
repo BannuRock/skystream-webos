@@ -199,9 +199,7 @@ class _WebOsVideoPlayerScreenState
   bool _loadingSubtitle = false;
   WebOsSubtitleSize _subtitleSize = WebOsSubtitleSize.normal;
 
-  List<FocusNode> get _controlNodes => [
-        _topBackFocusNode,
-        _seekFocusNode,
+  List<FocusNode> get _bottomRowNodes => [
         _replayFocusNode,
         _playPauseFocusNode,
         _forwardFocusNode,
@@ -211,6 +209,12 @@ class _WebOsVideoPlayerScreenState
         _subtitlesFocusNode,
         _fitFocusNode,
         _exitFocusNode,
+      ];
+
+  List<FocusNode> get _controlNodes => [
+        _topBackFocusNode,
+        _seekFocusNode,
+        ..._bottomRowNodes,
       ];
 
   bool get _hasControlFocus => _controlNodes.any((n) => n.hasFocus);
@@ -925,9 +929,35 @@ class _WebOsVideoPlayerScreenState
           mapped == CompanionRemoteKey.right ||
           mapped == CompanionRemoteKey.up ||
           mapped == CompanionRemoteKey.down) {
-        if (!_hasControlFocus) {
+        final primary = FocusManager.instance.primaryFocus;
+        if (primary == null || !_hasControlFocus) {
           _focusPlayPause();
           return KeyEventResult.handled;
+        }
+        if (primary == _topBackFocusNode) {
+          if (mapped == CompanionRemoteKey.down) {
+            _seekFocusNode.requestFocus();
+          }
+          return KeyEventResult.handled;
+        }
+        final row = _bottomRowNodes;
+        final idx = row.indexOf(primary);
+        if (idx >= 0) {
+          if (mapped == CompanionRemoteKey.right) {
+            if (idx + 1 < row.length) row[idx + 1].requestFocus();
+            return KeyEventResult.handled;
+          }
+          if (mapped == CompanionRemoteKey.left) {
+            if (idx > 0) row[idx - 1].requestFocus();
+            return KeyEventResult.handled;
+          }
+          if (mapped == CompanionRemoteKey.up) {
+            _seekFocusNode.requestFocus();
+            return KeyEventResult.handled;
+          }
+          if (mapped == CompanionRemoteKey.down) {
+            return KeyEventResult.handled;
+          }
         }
         return KeyEventResult.ignored;
       }
@@ -980,58 +1010,15 @@ class _WebOsVideoPlayerScreenState
   Future<void> _showSourcesSheet() async {
     if (_candidates.isEmpty) return;
     final picked = await _openSheet<int>(
-      (ctx) => _PickerDialog(
-        title: 'Sources (${_candidates.length})',
-        subtitle: _failedIndices.isNotEmpty
-            ? '${_failedIndices.length} failed so far'
-            : 'Select any stream to play',
-        children: [
-          for (var i = 0; i < _candidates.length; i++)
-            _buildSourceTile(ctx, i, _candidates[i]),
-        ],
+      (ctx) => _SourcesDialog(
+        candidates: _candidates,
+        currentIndex: _streamIndex,
+        failedIndices: _failedIndices,
       ),
     );
     if (picked != null && mounted) {
       unawaited(_selectSourceIndex(picked));
     }
-  }
-
-  Widget _buildSourceTile(BuildContext ctx, int index, StreamResult s) {
-    final isCurrent = index == _streamIndex;
-    final isFailed = _failedIndices.contains(index);
-    final isTorrent = isTorrentStreamUrl(s.url);
-    final isHls = isWebOsHlsUrl(s.url);
-    final hasHeaders = (s.headers?.isNotEmpty ?? false);
-
-    final tags = <String>[
-      if (s.quality != null && s.quality! > 0) '${s.quality}p',
-      if (isTorrent) 'Torrent',
-      if (isHls) 'HLS',
-      if (hasHeaders) 'Proxy',
-      if (isFailed) 'Failed',
-    ];
-
-    return _PickerTile(
-      autofocus: isCurrent,
-      selected: isCurrent,
-      leading: Text(
-        '${index + 1}',
-        style: TextStyle(
-          color: isCurrent ? const Color(0xFF60A5FA) : Colors.white54,
-          fontWeight: FontWeight.w700,
-          fontSize: 13,
-        ),
-      ),
-      title: s.displaySource,
-      subtitle: tags.isEmpty ? null : tags.join('  •  '),
-      subtitleColor: isFailed ? const Color(0xFFFCA5A5) : const Color(0xFF94A3B8),
-      trailing: isCurrent
-          ? const Icon(Icons.check_circle_rounded, color: Color(0xFF60A5FA), size: 20)
-          : (isFailed
-              ? const Icon(Icons.error_outline_rounded, color: Color(0xFFF87171), size: 20)
-              : null),
-      onTap: () => Navigator.of(ctx).pop(index),
-    );
   }
 
   Future<void> _showQualitySheet() async {
@@ -1107,6 +1094,9 @@ class _WebOsVideoPlayerScreenState
 
   Future<void> _showAudioSheet() async {
     final tracks = _hlsInfo.audioTracks;
+    final activeText =
+        '${_activeStream?.displaySource ?? ''} ${_activeStream?.details ?? ''}';
+    final detectedAudio = extractSourceAudioTags(activeText);
     final choice = await _openSheet<WebOsHlsAudioTrack>(
       (ctx) => _PickerDialog(
         title: 'Audio',
@@ -1118,7 +1108,9 @@ class _WebOsVideoPlayerScreenState
             _PickerTile(
               autofocus: true,
               selected: true,
-              title: 'Default track',
+              title: detectedAudio.isNotEmpty
+                  ? 'Default (${detectedAudio.join(' / ')})'
+                  : 'Default track',
               subtitle: _activeStream?.source,
               trailing: const Icon(Icons.check_circle_rounded, color: Color(0xFF60A5FA), size: 20),
               onTap: () => Navigator.of(ctx).pop(),
@@ -1602,91 +1594,115 @@ class _WebOsVideoPlayerScreenState
                               ),
                             ),
                             const SizedBox(height: 2),
-                            Row(
-                              children: [
-                                _ControlIconButton(
-                                  focusNode: _replayFocusNode,
-                                  tooltip: 'Back 10s',
-                                  icon: Icons.replay_10_rounded,
-                                  size: 28,
-                                  onPressed: () => _handleShortcut(
-                                    CompanionRemoteKey.seekBack,
+                            LayoutBuilder(
+                              builder: (context, constraints) =>
+                                  SingleChildScrollView(
+                                scrollDirection: Axis.horizontal,
+                                child: ConstrainedBox(
+                                  constraints: BoxConstraints(
+                                    minWidth: constraints.maxWidth,
+                                  ),
+                                  child: Row(
+                                    mainAxisAlignment:
+                                        MainAxisAlignment.spaceBetween,
+                                    children: [
+                                      Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          _ControlIconButton(
+                                            focusNode: _replayFocusNode,
+                                            tooltip: 'Back 10s',
+                                            icon: Icons.replay_10_rounded,
+                                            size: 26,
+                                            onPressed: () => _handleShortcut(
+                                              CompanionRemoteKey.seekBack,
+                                            ),
+                                          ),
+                                          _ControlIconButton(
+                                            focusNode: _playPauseFocusNode,
+                                            tooltip: _playing ? 'Pause' : 'Play',
+                                            icon: _playing
+                                                ? Icons.pause_circle_filled_rounded
+                                                : Icons.play_circle_filled_rounded,
+                                            size: 38,
+                                            onPressed: () => _handleShortcut(
+                                              CompanionRemoteKey.playPause,
+                                            ),
+                                          ),
+                                          _ControlIconButton(
+                                            focusNode: _forwardFocusNode,
+                                            tooltip: 'Forward 10s',
+                                            icon: Icons.forward_10_rounded,
+                                            size: 26,
+                                            onPressed: () => _handleShortcut(
+                                              CompanionRemoteKey.seekForward,
+                                            ),
+                                          ),
+                                          if (_candidates.isNotEmpty) ...[
+                                            const SizedBox(width: 4),
+                                            _ControlTextButton(
+                                              focusNode: _sourcesFocusNode,
+                                              icon: Icons.list_rounded,
+                                              label: _candidates.length > 1
+                                                  ? 'Sources ${_streamIndex + 1}/${_candidates.length}'
+                                                  : 'Sources',
+                                              onPressed: () => unawaited(
+                                                _showSourcesSheet(),
+                                              ),
+                                            ),
+                                          ],
+                                        ],
+                                      ),
+                                      Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          _ControlIconButton(
+                                            focusNode: _qualityFocusNode,
+                                            tooltip: 'Quality',
+                                            icon: Icons.high_quality_rounded,
+                                            size: 24,
+                                            onPressed: () => unawaited(
+                                              _showQualitySheet(),
+                                            ),
+                                          ),
+                                          _ControlIconButton(
+                                            focusNode: _audioFocusNode,
+                                            tooltip: 'Audio',
+                                            icon: Icons.audiotrack_rounded,
+                                            size: 24,
+                                            onPressed: () =>
+                                                unawaited(_showAudioSheet()),
+                                          ),
+                                          _ControlIconButton(
+                                            focusNode: _subtitlesFocusNode,
+                                            tooltip: 'Subtitles',
+                                            icon: _activeSubtitle != null
+                                                ? Icons.subtitles_rounded
+                                                : Icons.subtitles_outlined,
+                                            size: 24,
+                                            onPressed: () => unawaited(
+                                              _showSubtitlesSheet(),
+                                            ),
+                                          ),
+                                          _ControlTextButton(
+                                            focusNode: _fitFocusNode,
+                                            icon: Icons.aspect_ratio_rounded,
+                                            label: _fitMode.label,
+                                            onPressed: () =>
+                                                unawaited(_showFitModeSheet()),
+                                          ),
+                                          _ControlTextButton(
+                                            focusNode: _exitFocusNode,
+                                            icon: Icons.arrow_back_rounded,
+                                            label: 'Exit',
+                                            onPressed: _exitPlayer,
+                                          ),
+                                        ],
+                                      ),
+                                    ],
                                   ),
                                 ),
-                                const SizedBox(width: 4),
-                                _ControlIconButton(
-                                  focusNode: _playPauseFocusNode,
-                                  tooltip: _playing ? 'Pause' : 'Play',
-                                  icon: _playing
-                                      ? Icons.pause_circle_filled_rounded
-                                      : Icons.play_circle_filled_rounded,
-                                  size: 42,
-                                  onPressed: () => _handleShortcut(
-                                    CompanionRemoteKey.playPause,
-                                  ),
-                                ),
-                                const SizedBox(width: 4),
-                                _ControlIconButton(
-                                  focusNode: _forwardFocusNode,
-                                  tooltip: 'Forward 10s',
-                                  icon: Icons.forward_10_rounded,
-                                  size: 28,
-                                  onPressed: () => _handleShortcut(
-                                    CompanionRemoteKey.seekForward,
-                                  ),
-                                ),
-                                const SizedBox(width: 8),
-                                if (_candidates.isNotEmpty)
-                                  _ControlTextButton(
-                                    focusNode: _sourcesFocusNode,
-                                    icon: Icons.list_rounded,
-                                    label: _candidates.length > 1
-                                        ? 'Sources ${_streamIndex + 1}/${_candidates.length}'
-                                        : 'Sources',
-                                    onPressed: () =>
-                                        unawaited(_showSourcesSheet()),
-                                  ),
-                                const Spacer(),
-                                _ControlIconButton(
-                                  focusNode: _qualityFocusNode,
-                                  tooltip: 'Quality',
-                                  icon: Icons.high_quality_rounded,
-                                  size: 24,
-                                  onPressed: () =>
-                                      unawaited(_showQualitySheet()),
-                                ),
-                                _ControlIconButton(
-                                  focusNode: _audioFocusNode,
-                                  tooltip: 'Audio',
-                                  icon: Icons.audiotrack_rounded,
-                                  size: 24,
-                                  onPressed: () => unawaited(_showAudioSheet()),
-                                ),
-                                _ControlIconButton(
-                                  focusNode: _subtitlesFocusNode,
-                                  tooltip: 'Subtitles',
-                                  icon: _activeSubtitle != null
-                                      ? Icons.subtitles_rounded
-                                      : Icons.subtitles_outlined,
-                                  size: 24,
-                                  onPressed: () =>
-                                      unawaited(_showSubtitlesSheet()),
-                                ),
-                                _ControlTextButton(
-                                  focusNode: _fitFocusNode,
-                                  icon: Icons.aspect_ratio_rounded,
-                                  label: _fitMode.label,
-                                  onPressed: () =>
-                                      unawaited(_showFitModeSheet()),
-                                ),
-                                const SizedBox(width: 4),
-                                _ControlTextButton(
-                                  focusNode: _exitFocusNode,
-                                  icon: Icons.arrow_back_rounded,
-                                  label: 'Exit',
-                                  onPressed: _exitPlayer,
-                                ),
-                              ],
+                              ),
                             ),
                           ],
                         ),
@@ -1868,8 +1884,6 @@ class _PickerTile extends StatelessWidget {
     required this.title,
     required this.onTap,
     this.subtitle,
-    this.subtitleColor,
-    this.leading,
     this.trailing,
     this.selected = false,
     this.autofocus = false,
@@ -1877,8 +1891,6 @@ class _PickerTile extends StatelessWidget {
 
   final String title;
   final String? subtitle;
-  final Color? subtitleColor;
-  final Widget? leading;
   final Widget? trailing;
   final bool selected;
   final bool autofocus;
@@ -1907,10 +1919,6 @@ class _PickerTile extends StatelessWidget {
           ),
           child: Row(
             children: [
-              if (leading != null) ...[
-                SizedBox(width: 28, child: Center(child: leading!)),
-                const SizedBox(width: 10),
-              ],
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -1932,8 +1940,8 @@ class _PickerTile extends StatelessWidget {
                         subtitle!,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: subtitleColor ?? const Color(0xFF94A3B8),
+                        style: const TextStyle(
+                          color: Color(0xFF94A3B8),
                           fontSize: 12,
                         ),
                       ),
@@ -1947,6 +1955,352 @@ class _PickerTile extends StatelessWidget {
               ],
             ],
           ),
+        ),
+      ),
+    );
+  }
+}
+
+enum _SourceFilter {
+  all('All'),
+  hd('1080p/4K'),
+  multiAudio('Multi/Dual'),
+  direct('HTTP/HLS'),
+  torrent('Torrent');
+
+  const _SourceFilter(this.label);
+  final String label;
+}
+
+class _SourcesDialog extends StatefulWidget {
+  const _SourcesDialog({
+    required this.candidates,
+    required this.currentIndex,
+    required this.failedIndices,
+  });
+
+  final List<StreamResult> candidates;
+  final int currentIndex;
+  final Set<int> failedIndices;
+
+  @override
+  State<_SourcesDialog> createState() => _SourcesDialogState();
+}
+
+class _SourcesDialogState extends State<_SourcesDialog> {
+  _SourceFilter _filter = _SourceFilter.all;
+
+  List<int> get _filteredIndices {
+    final out = <int>[];
+    for (var i = 0; i < widget.candidates.length; i++) {
+      final s = widget.candidates[i];
+      final combined = '${s.displaySource} ${s.details ?? ''}';
+      final isTorrent = isTorrentStreamUrl(s.url);
+      final q = s.quality ?? 0;
+      final audioTags = extractSourceAudioTags(combined);
+      final matches = switch (_filter) {
+        _SourceFilter.all => true,
+        _SourceFilter.hd =>
+          q >= 1080 ||
+              RegExp(r'\b(2160p|4k|uhd|1080p)\b', caseSensitive: false)
+                  .hasMatch(combined),
+        _SourceFilter.multiAudio => audioTags.contains('Multi Audio') ||
+            audioTags.contains('Dual Audio') ||
+            audioTags.length >= 2,
+        _SourceFilter.direct => !isTorrent,
+        _SourceFilter.torrent => isTorrent,
+      };
+      if (matches) out.add(i);
+    }
+    return out;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final indices = _filteredIndices;
+    return Dialog(
+      backgroundColor: const Color(0xF2151922),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(18),
+        side: const BorderSide(color: Colors.white12),
+      ),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 780, maxHeight: 500),
+        child: Padding(
+          padding: const EdgeInsets.all(18),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Sources (${indices.length}/${widget.candidates.length})',
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 19,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        Text(
+                          widget.failedIndices.isNotEmpty
+                              ? '${widget.failedIndices.length} failed so far  •  Showing audio languages, codecs & release info'
+                              : 'Showing audio languages, codecs & release info',
+                          style: const TextStyle(
+                            color: Color(0xFF94A3B8),
+                            fontSize: 12,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    onPressed: () => Navigator.of(context).pop(),
+                    icon: const Icon(Icons.close_rounded, color: Colors.white70),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: [
+                    for (final f in _SourceFilter.values) ...[
+                      ChoiceChip(
+                        label: Text(
+                          f.label,
+                          style: TextStyle(
+                            color: _filter == f ? Colors.black : Colors.white,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        selected: _filter == f,
+                        selectedColor: const Color(0xFF60A5FA),
+                        backgroundColor: const Color(0xFF1E2534),
+                        side: BorderSide(
+                          color: _filter == f
+                              ? const Color(0xFF60A5FA)
+                              : Colors.white12,
+                        ),
+                        onSelected: (_) => setState(() => _filter = f),
+                      ),
+                      const SizedBox(width: 8),
+                    ],
+                  ],
+                ),
+              ),
+              const SizedBox(height: 10),
+              Flexible(
+                child: indices.isEmpty
+                    ? const Center(
+                        child: Padding(
+                          padding: EdgeInsets.all(24),
+                          child: Text(
+                            'No sources match this filter.',
+                            style: TextStyle(color: Colors.white60, fontSize: 14),
+                          ),
+                        ),
+                      )
+                    : ListView.builder(
+                        shrinkWrap: true,
+                        itemCount: indices.length,
+                        itemBuilder: (ctx, pos) {
+                          final index = indices[pos];
+                          final s = widget.candidates[index];
+                          final isCurrent = index == widget.currentIndex;
+                          final isFailed = widget.failedIndices.contains(index);
+                          final isTorrent = isTorrentStreamUrl(s.url);
+                          final isHls = isWebOsHlsUrl(s.url);
+                          final hasHeaders = s.headers?.isNotEmpty ?? false;
+                          final combined =
+                              '${s.displaySource} ${s.details ?? ''}';
+                          final audioTags = extractSourceAudioTags(combined);
+                          final techTags = extractSourceTechTags(combined);
+
+                          return Padding(
+                            padding: const EdgeInsets.only(bottom: 7),
+                            child: InkWell(
+                              autofocus: isCurrent || (pos == 0 && _filter != _SourceFilter.all),
+                              borderRadius: BorderRadius.circular(12),
+                              focusColor: const Color(0x4460A5FA),
+                              hoverColor: const Color(0x2260A5FA),
+                              onTap: () => Navigator.of(ctx).pop(index),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 14,
+                                  vertical: 11,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: isCurrent
+                                      ? const Color(0x333B82F6)
+                                      : const Color(0xFF1C2230),
+                                  borderRadius: BorderRadius.circular(12),
+                                  border: Border.all(
+                                    color: isCurrent
+                                        ? const Color(0xFF60A5FA)
+                                        : (isFailed
+                                            ? const Color(0x66F87171)
+                                            : Colors.white10),
+                                  ),
+                                ),
+                                child: Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    SizedBox(
+                                      width: 28,
+                                      child: Padding(
+                                        padding: const EdgeInsets.only(top: 2),
+                                        child: Text(
+                                          '${index + 1}',
+                                          style: TextStyle(
+                                            color: isCurrent
+                                                ? const Color(0xFF60A5FA)
+                                                : Colors.white54,
+                                            fontWeight: FontWeight.w700,
+                                            fontSize: 13,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            s.displaySource,
+                                            maxLines: 2,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(
+                                              color: Colors.white,
+                                              fontSize: 13.5,
+                                              fontWeight: FontWeight.w600,
+                                            ),
+                                          ),
+                                          if (s.details != null &&
+                                              s.details!.trim().isNotEmpty) ...[
+                                            const SizedBox(height: 3),
+                                            Text(
+                                              s.details!,
+                                              maxLines: 3,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: const TextStyle(
+                                                color: Color(0xFFCBD5E1),
+                                                fontSize: 11.5,
+                                                height: 1.3,
+                                              ),
+                                            ),
+                                          ],
+                                          const SizedBox(height: 6),
+                                          Wrap(
+                                            spacing: 5,
+                                            runSpacing: 4,
+                                            children: [
+                                              if (s.quality != null &&
+                                                  s.quality! > 0)
+                                                _MetaChip(
+                                                  label: s.quality! >= 2160
+                                                      ? '4K'
+                                                      : (s.quality! >= 1440
+                                                          ? '2K'
+                                                          : '${s.quality}p'),
+                                                  color: const Color(0xFF3B82F6),
+                                                ),
+                                              for (final tag in audioTags)
+                                                _MetaChip(
+                                                  label: tag,
+                                                  color: const Color(0xFF10B981),
+                                                ),
+                                              for (final tag in techTags)
+                                                _MetaChip(
+                                                  label: tag,
+                                                  color: const Color(0xFF6366F1),
+                                                ),
+                                              if (isTorrent)
+                                                const _MetaChip(
+                                                  label: 'Torrent',
+                                                  color: Color(0xFFF59E0B),
+                                                ),
+                                              if (isHls)
+                                                const _MetaChip(
+                                                  label: 'HLS',
+                                                  color: Color(0xFF0EA5E9),
+                                                ),
+                                              if (hasHeaders)
+                                                const _MetaChip(
+                                                  label: 'Proxy',
+                                                  color: Color(0xFF64748B),
+                                                ),
+                                              if (isFailed)
+                                                const _MetaChip(
+                                                  label: 'Failed',
+                                                  color: Color(0xFFEF4444),
+                                                ),
+                                            ],
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    if (isCurrent) ...[
+                                      const SizedBox(width: 8),
+                                      const Icon(
+                                        Icons.check_circle_rounded,
+                                        color: Color(0xFF60A5FA),
+                                        size: 20,
+                                      ),
+                                    ] else if (isFailed) ...[
+                                      const SizedBox(width: 8),
+                                      const Icon(
+                                        Icons.error_outline_rounded,
+                                        color: Color(0xFFF87171),
+                                        size: 20,
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _MetaChip extends StatelessWidget {
+  const _MetaChip({
+    required this.label,
+    required this.color,
+  });
+
+  final String label;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.2),
+        borderRadius: BorderRadius.circular(5),
+        border: Border.all(color: color.withValues(alpha: 0.6), width: 0.8),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(
+          color: Colors.white.withValues(alpha: 0.95),
+          fontSize: 10.5,
+          fontWeight: FontWeight.w600,
         ),
       ),
     );

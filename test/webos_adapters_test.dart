@@ -109,4 +109,15 @@ void main() {
     expect(isTorrentStreamUrl('https://example.com/movie.torrent?dl=1'), isTrue);
     expect(isTorrentStreamUrl('https://cdn.example/movie.mkv'), isFalse);
   });
+
+  test('extracts audio language and codec/HDR tags from Torrentio-style text', () {
+    const torrentio = 'Torrentio 1080p · One.Punch.Man.S01E01.Dual.Audio.Hindi.English.1080p.HEVC.10bit.EAC3.5.1.HDR10+ 🇮🇳 🇬🇧';
+    final audio = extractSourceAudioTags(torrentio);
+    expect(audio, containsAll(['Dual Audio', 'English', 'Hindi']));
+    final tech = extractSourceTechTags(torrentio);
+    expect(tech, containsAll(['HDR10+', 'HEVC', 'DD+', '5.1']));
+
+    expect(extractSourceAudioTags('Multi-Audio Japanese Telugu Tamil'), containsAll(['Multi Audio', 'Japanese', 'Telugu', 'Tamil']));
+    expect(extractSourceTechTags('Dolby Vision AV1 Atmos 7.1'), containsAll(['DV', 'AV1', 'Atmos', '7.1']));
+  });
 }

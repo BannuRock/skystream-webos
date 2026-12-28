@@ -187,3 +187,97 @@ String? _resolveUri(Uri base, String raw) {
     return null;
   }
 }
+
+/// Extracts audio-type and language tags from Torrentio/add-on/plugin source text
+/// (e.g. `Multi Audio`, `Dual Audio`, `English`, `Hindi`, `Telugu`, `Japanese`).
+List<String> extractSourceAudioTags(String text) {
+  if (text.trim().isEmpty) return const [];
+  final tags = <String>[];
+  void add(String label) {
+    if (!tags.contains(label)) tags.add(label);
+  }
+
+  if (RegExp(r'\bmulti[\s._-]*audio\b|\bmulti[\s._-]*lang|\bmulti\b', caseSensitive: false).hasMatch(text)) {
+    add('Multi Audio');
+  }
+  if (RegExp(r'\bdual[\s._-]*audio\b|\bdual\b', caseSensitive: false).hasMatch(text)) {
+    add('Dual Audio');
+  }
+  if (RegExp(r'\bdub(?:bed)?\b', caseSensitive: false).hasMatch(text)) {
+    add('Dubbed');
+  }
+  if (RegExp(r'\besub(?:s)?\b|\bsub(?:bed|titles?)?\b', caseSensitive: false).hasMatch(text)) {
+    add('Subbed');
+  }
+
+  const patterns = <String, String>{
+    r'🇬🇧|🇺🇸|\benglish\b|\beng\b': 'English',
+    r'🇮🇳|\bhindi\b|\bhin\b': 'Hindi',
+    r'\btelugu\b|\btel\b': 'Telugu',
+    r'\btamil\b|\btam\b': 'Tamil',
+    r'\bmalayalam\b|\bmal\b': 'Malayalam',
+    r'\bkannada\b|\bkan\b': 'Kannada',
+    r'🇯🇵|\bjapanese\b|\bjpn\b|\bjap\b': 'Japanese',
+    r'🇰🇷|\bkorean\b|\bkor\b': 'Korean',
+    r'🇪🇸|🇲🇽|\bspanish\b|\besp\b|\bspa\b|\blatino\b': 'Spanish',
+    r'🇫🇷|\bfrench\b|\bfre\b|\bfra\b|\bvff\b': 'French',
+    r'🇩🇪|\bgerman\b|\bger\b|\bdeu\b': 'German',
+    r'🇮🇹|\bitalian\b|\bita\b': 'Italian',
+    r'🇷🇺|\brussian\b|\brus\b': 'Russian',
+    r'🇨🇳|\bchinese\b|\bmandarin\b|\bcantonese\b|\bchi\b': 'Chinese',
+    r'🇵🇹|🇧🇷|\bportuguese\b|\bpor\b|\bpt-br\b': 'Portuguese',
+    r'🇸🇦|\barabic\b|\bara\b': 'Arabic',
+    r'🇹🇷|\bturkish\b|\btur\b': 'Turkish',
+    r'🇵🇱|\bpolish\b|\bpol\b': 'Polish',
+    r'🇧🇩|\bbengali\b|\bban\b': 'Bengali',
+    r'\bpunjabi\b|\bpan\b': 'Punjabi',
+  };
+
+  for (final entry in patterns.entries) {
+    if (RegExp(entry.key, caseSensitive: false).hasMatch(text)) {
+      add(entry.value);
+    }
+  }
+  return tags;
+}
+
+/// Extracts video/audio codec & HDR tags (e.g. `HEVC`, `DV`, `HDR10+`, `Atmos`, `5.1`).
+List<String> extractSourceTechTags(String text) {
+  if (text.trim().isEmpty) return const [];
+  final tags = <String>[];
+  void add(String label) {
+    if (!tags.contains(label)) tags.add(label);
+  }
+
+  if (RegExp(r'\bdolby[\s._-]*vision\b|\bdovi\b|\bdv\b', caseSensitive: false).hasMatch(text)) {
+    add('DV');
+  }
+  if (RegExp(r'\bhdr10\+', caseSensitive: false).hasMatch(text)) {
+    add('HDR10+');
+  } else if (RegExp(r'\bhdr\b', caseSensitive: false).hasMatch(text)) {
+    add('HDR');
+  }
+  if (RegExp(r'\bav1\b', caseSensitive: false).hasMatch(text)) {
+    add('AV1');
+  } else if (RegExp(r'\bhevc\b|\bx265\b|\bh\.?265\b', caseSensitive: false).hasMatch(text)) {
+    add('HEVC');
+  } else if (RegExp(r'\bx264\b|\bh\.?264\b|\bavc\b', caseSensitive: false).hasMatch(text)) {
+    add('H264');
+  }
+  if (RegExp(r'\batmos\b', caseSensitive: false).hasMatch(text)) {
+    add('Atmos');
+  }
+  if (RegExp(r'\btruehd\b', caseSensitive: false).hasMatch(text)) {
+    add('TrueHD');
+  } else if (RegExp(r'\bdts[\s._-]*hd\b|\bdts\b', caseSensitive: false).hasMatch(text)) {
+    add('DTS');
+  } else if (RegExp(r'\beac3\b|\bddp\b|\bdd\+\b', caseSensitive: false).hasMatch(text)) {
+    add('DD+');
+  }
+  if (RegExp(r'\b7\.1\b').hasMatch(text)) {
+    add('7.1');
+  } else if (RegExp(r'\b5\.1\b').hasMatch(text)) {
+    add('5.1');
+  }
+  return tags;
+}

@@ -32,6 +32,15 @@ class AddonStreamConverter {
     for (final source in ordered) {
       final url = source.url ?? source.magnetUri;
       if (url == null || url.isEmpty) continue;
+      final detailParts = <String>[
+        if (source.subtitleLine.trim().isNotEmpty) source.subtitleLine.trim(),
+        if (source.filename != null &&
+            source.filename!.trim().isNotEmpty &&
+            !source.subtitleLine
+                .toLowerCase()
+                .contains(source.filename!.trim().toLowerCase()))
+          source.filename!.trim(),
+      ];
       out.add(
         StreamResult(
           url: url,
@@ -40,7 +49,9 @@ class AddonStreamConverter {
           // provider (MovieBox, VegaMovies…) when a multi-provider add-on
           // names one; fall back to the add-on itself.
           providerName: source.providerName ?? source.addonName,
+          quality: source.qualityScore > 0 ? source.qualityScore : null,
           headers: source.proxyHeaders,
+          details: detailParts.isEmpty ? null : detailParts.join(' · '),
           subtitles: source.subtitles.isEmpty
               ? null
               : [

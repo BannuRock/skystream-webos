@@ -766,6 +766,10 @@ class StreamResult {
   final String? drmKey;
   final String? licenseUrl;
 
+  /// Optional full release metadata from add-ons (e.g. Torrentio's audio
+  /// languages, flag emojis, codec, Atmos/HDR, size, seeders, and filename).
+  final String? details;
+
   const StreamResult({
     required this.url,
     required this.source,
@@ -776,6 +780,7 @@ class StreamResult {
     this.drmKid,
     this.drmKey,
     this.licenseUrl,
+    this.details,
   });
 
   String get displaySource =>
@@ -791,6 +796,7 @@ class StreamResult {
     String? drmKid,
     String? drmKey,
     String? licenseUrl,
+    String? details,
   }) {
     return StreamResult(
       url: url ?? this.url,
@@ -802,6 +808,7 @@ class StreamResult {
       drmKid: drmKid ?? this.drmKid,
       drmKey: drmKey ?? this.drmKey,
       licenseUrl: licenseUrl ?? this.licenseUrl,
+      details: details ?? this.details,
     );
   }
 
@@ -815,6 +822,7 @@ class StreamResult {
     'drmKid': drmKid,
     'drmKey': drmKey,
     'licenseUrl': licenseUrl,
+    'details': details,
   };
 
   factory StreamResult.fromJson(Map<String, dynamic> json) {
@@ -838,6 +846,7 @@ class StreamResult {
       drmKid: json['drmKid'] as String?,
       drmKey: json['drmKey'] as String?,
       licenseUrl: json['licenseUrl'] as String?,
+      details: json['details'] as String?,
     );
   }
 }

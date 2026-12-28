@@ -78,6 +78,17 @@ class TvLogicalScale extends StatelessWidget {
   Widget build(BuildContext context) {
     if (!enabled) return child;
 
+    final router = this.router;
+    if (router != null) {
+      return ListenableBuilder(
+        listenable: router.routerDelegate,
+        builder: (context, _) => _buildScaled(context, router),
+      );
+    }
+    return _buildScaled(context, null);
+  }
+
+  Widget _buildScaled(BuildContext context, GoRouter? router) {
     final media = MediaQuery.of(context);
     final size = media.size;
     // A width of zero happens for one frame on some embedders, and dividing by
@@ -86,7 +97,6 @@ class TvLogicalScale extends StatelessWidget {
 
     // The video is a platform view and must be laid out at the panel's own
     // resolution; see this file's header.
-    final router = this.router;
     if (router != null && playerRouteIsOnTop(router)) return child;
 
     // The factor the finished tree is *painted* at. A 960 dp panel laying out
