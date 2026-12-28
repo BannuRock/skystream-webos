@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:skystream/core/webos/webos_challenge_fallback.dart';
+import 'package:skystream/core/webos/webos_hls_parser.dart';
 import 'package:skystream/core/webos/webos_platform.dart';
 import 'package:skystream/core/webos/webos_remote_keys.dart';
 import 'package:skystream/core/webos/webos_video_player_bridge.dart';
@@ -75,5 +76,37 @@ void main() {
     final req = fallback.buildFallback('https://example.com');
     expect(req.userMessage, contains('http://192.168.1.42:8765'));
     expect(req.userMessage, contains('Tools tab'));
+  });
+
+  test('parseWebOsHlsMaster extracts sorted quality variants and audio tracks', () {
+    const master = '''
+#EXTM3U
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",NAME="English",LANGUAGE="en",DEFAULT=YES,URI="audio/en.m3u8"
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",NAME="Japanese",LANGUAGE="ja",URI="audio/ja.m3u8"
+#EXT-X-STREAM-INF:BANDWIDTH=1500000,RESOLUTION=854x480,AUDIO="aud"
+480p/index.m3u8
+#EXT-X-STREAM-INF:BANDWIDTH=3000000,RESOLUTION=1920x1080,AUDIO="aud"
+1080p-low/index.m3u8
+#EXT-X-STREAM-INF:BANDWIDTH=6000000,RESOLUTION=1920x1080,AUDIO="aud"
+1080p-high/index.m3u8
+#EXT-X-STREAM-INF:BANDWIDTH=2800000,RESOLUTION=1280x720,AUDIO="aud"
+720p/index.m3u8
+''';
+    final info = parseWebOsHlsMaster(master, 'https://cdn.example/master/playlist.m3u8');
+    expect(info.variants.map((v) => v.label).toList(), ['1080p', '720p', '480p']);
+    // Highest bitrate 1080p variant is kept.
+    expect(info.variants.first.url, 'https://cdn.example/master/1080p-high/index.m3u8');
+    expect(info.audioTracks.length, 2);
+    expect(info.audioTracks.first.name, 'English');
+    expect(info.audioTracks.first.isDefault, isTrue);
+    expect(info.audioTracks.last.uri, 'https://cdn.example/master/audio/ja.m3u8');
+  });
+
+  test('detects HLS and torrent stream URLs accurately', () {
+    expect(isWebOsHlsUrl('https://cdn.example/video.m3u8?token=1'), isTrue);
+    expect(isWebOsHlsUrl('https://cdn.example/video.mp4'), isFalse);
+    expect(isTorrentStreamUrl('magnet:?xt=urn:btih:49c75d6efc47c2da219e53452a289101d0b43d71'), isTrue);
+    expect(isTorrentStreamUrl('https://example.com/movie.torrent?dl=1'), isTrue);
+    expect(isTorrentStreamUrl('https://cdn.example/movie.mkv'), isFalse);
   });
 }

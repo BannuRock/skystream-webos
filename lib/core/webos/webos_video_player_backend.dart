@@ -34,7 +34,8 @@ class VideoPlayerWebOsBackend implements WebOsMediaBackend {
         isBuffering: value.isBuffering,
         position: value.position,
         duration: value.duration,
-        errorDescription: value.hasError ? (value.errorDescription ?? 'Unknown video error') : null,
+        errorDescription:
+            value.hasError ? (value.errorDescription ?? 'Unknown video error') : null,
       ),
     );
   }
@@ -44,7 +45,7 @@ class VideoPlayerWebOsBackend implements WebOsMediaBackend {
     await _disposeController();
     final controller = VideoPlayerController.networkUrl(Uri.parse(playableUrl));
     _controller = controller;
-    final listener = () => _emitState(controller);
+    void listener() => _emitState(controller);
     _controllerListener = listener;
     controller.addListener(listener);
 
@@ -74,10 +75,12 @@ class VideoPlayerWebOsBackend implements WebOsMediaBackend {
   }
 
   @override
-  Future<Duration> get position async => _controller?.value.position ?? Duration.zero;
+  Future<Duration> get position async =>
+      _controller?.value.position ?? Duration.zero;
 
   @override
-  Future<Duration> get duration async => _controller?.value.duration ?? Duration.zero;
+  Future<Duration> get duration async =>
+      _controller?.value.duration ?? Duration.zero;
 
   Future<void> _disposeController() async {
     final existing = _controller;
@@ -107,17 +110,54 @@ class VideoPlayerWebOsBackend implements WebOsMediaBackend {
   }
 
   @override
-  Widget buildVideoSurface() {
+  Widget buildVideoSurface({
+    WebOsVideoFitMode fitMode = WebOsVideoFitMode.fit,
+  }) {
     final controller = _controller;
     if (controller == null || !controller.value.isInitialized) {
       return const SizedBox.shrink();
     }
+    final size = controller.value.size;
     final ratio = controller.value.aspectRatio;
-    return Center(
-      child: AspectRatio(
-        aspectRatio: ratio.isFinite && ratio > 0 ? ratio : 16 / 9,
-        child: VideoPlayer(controller),
-      ),
-    );
+    final safeRatio = ratio.isFinite && ratio > 0 ? ratio : 16 / 9;
+
+    switch (fitMode) {
+      case WebOsVideoFitMode.fit:
+        return Center(
+          child: AspectRatio(
+            aspectRatio: safeRatio,
+            child: VideoPlayer(controller),
+          ),
+        );
+      case WebOsVideoFitMode.zoom:
+        final w = size.width > 0 ? size.width : 1920.0;
+        final h = size.height > 0 ? size.height : 1080.0;
+        return ClipRect(
+          child: FittedBox(
+            fit: BoxFit.cover,
+            child: SizedBox(
+              width: w,
+              height: h,
+              child: VideoPlayer(controller),
+            ),
+          ),
+        );
+      case WebOsVideoFitMode.fill:
+        return SizedBox.expand(child: VideoPlayer(controller));
+      case WebOsVideoFitMode.ratio16x9:
+        return Center(
+          child: AspectRatio(
+            aspectRatio: 16 / 9,
+            child: VideoPlayer(controller),
+          ),
+        );
+      case WebOsVideoFitMode.ratio4x3:
+        return Center(
+          child: AspectRatio(
+            aspectRatio: 4 / 3,
+            child: VideoPlayer(controller),
+          ),
+        );
+    }
   }
 }

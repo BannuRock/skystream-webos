@@ -69,27 +69,35 @@ class FlutterTorrentServerDesktop extends FlutterTorrentServerPlatform {
       }
 
       final appDir = await getApplicationSupportDirectory();
-      final binaryPath = p.join(appDir.path, binaryName);
-      final binaryFile = File(binaryPath);
+      final exeDir = File(Platform.resolvedExecutable).parent.path;
+      final bundledFile = File(p.join(exeDir, 'bin', binaryName));
+      String binaryPath;
 
-      // Always copy to ensure we have the latest or if it's missing
-      // In production, might want to check version or existence to save time
-      final assetPath =
-          'packages/flutter_torrent_server/assets/torrserver/$binaryName';
-      final byteData = await rootBundle.load(assetPath);
+      if (await bundledFile.exists()) {
+        // On LG webOS, TorrServer is bundled directly in `<appDir>/bin/`.
+        // Execute in place to avoid duplicating the binary in RAM/storage.
+        binaryPath = bundledFile.path;
+      } else {
+        binaryPath = p.join(appDir.path, binaryName);
+        final binaryFile = File(binaryPath);
 
-      if (!await binaryFile.exists()) {
-        await binaryFile.create(recursive: true);
-      }
-      await binaryFile.writeAsBytes(
-        byteData.buffer.asUint8List(
-          byteData.offsetInBytes,
-          byteData.lengthInBytes,
-        ),
-      );
+        final assetPath =
+            'packages/flutter_torrent_server/assets/torrserver/$binaryName';
+        final byteData = await rootBundle.load(assetPath);
 
-      if (!Platform.isWindows) {
-        await Process.run('chmod', ['+x', binaryPath]);
+        if (!await binaryFile.exists()) {
+          await binaryFile.create(recursive: true);
+        }
+        await binaryFile.writeAsBytes(
+          byteData.buffer.asUint8List(
+            byteData.offsetInBytes,
+            byteData.lengthInBytes,
+          ),
+        );
+
+        if (!Platform.isWindows) {
+          await Process.run('chmod', ['+x', binaryPath]);
+        }
       }
 
       // As we just killed everything, valid server start is handled below.
@@ -236,12 +244,20 @@ class FlutterTorrentServerDesktop extends FlutterTorrentServerPlatform {
   String? _getBinaryName() {
     final version = Platform.version.toLowerCase();
     final isArm64 = version.contains("arm64") || version.contains("aarch64");
+    final isArm32 =
+        !isArm64 && (version.contains("arm") || version.contains("armv7"));
+    final isWebOs =
+        const bool.fromEnvironment('WEBOS', defaultValue: false) ||
+        Platform.operatingSystem.toLowerCase() == 'webos' ||
+        Platform.environment.containsKey('WEBOS_APP_ID');
 
     if (Platform.isMacOS) {
       return isArm64 ? "TorrServer-darwin-arm64" : "TorrServer-darwin-amd64";
     }
-    if (Platform.isLinux) {
-      return isArm64 ? "TorrServer-linux-arm64" : "TorrServer-linux-amd64";
+    if (isWebOs || Platform.isLinux) {
+      if (isArm64) return "TorrServer-linux-arm64";
+      if (isArm32 || isWebOs) return "TorrServer-linux-arm";
+      return "TorrServer-linux-amd64";
     }
     if (Platform.isWindows) {
       return isArm64
