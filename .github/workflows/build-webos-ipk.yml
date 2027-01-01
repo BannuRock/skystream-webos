@@ -38,7 +38,7 @@ jobs:
 
       - name: Setup Go 1.26 for TorrServer-linux-arm
         if: ${{ inputs.bundle_torrserver != false }}
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v7
         with:
           go-version: "1.26.x"
           cache: false
